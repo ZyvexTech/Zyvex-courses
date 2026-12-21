@@ -61,6 +61,24 @@ async function handlePaid(supabase, event, payment) {
     return reply(200, { ok: true });
   }
   if (row.status === "paid") {
+    // Already paid but access never recorded: try granting access again.
+    if (!row.access_granted_at) {
+      console.log("razorpay-webhook: paid without access, retrying grantAccess", { ...log, rowId: row.id });
+      let retry;
+      try {
+        retry = await grantAccess(row);
+      } catch (err) {
+        console.error("razorpay-webhook: grantAccess failed", { ...log, rowId: row.id, error: err });
+        return reply(200, { ok: true });
+      }
+      if (retry?.granted === true) {
+        const { error: accessError } = await supabase
+          .from("orders")
+          .update({ access_granted_at: new Date().toISOString() })
+          .eq("id", row.id);
+        if (accessError) throw new DbError("set access_granted_at", accessError);
+      }
+    }
     return reply(200, { ok: true });
   }
 
