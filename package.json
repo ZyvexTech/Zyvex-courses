@@ -1,0 +1,13 @@
+{
+  "name": "zyvex-course-site",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "googleapis": "^191.0.0",
+    "razorpay": "^2.9.8"
+  }
+}
