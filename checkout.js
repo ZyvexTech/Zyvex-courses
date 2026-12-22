@@ -186,6 +186,14 @@
     if (card && card.getBoundingClientRect().top < 80) card.scrollIntoView({ block: "start" });
   }
 
+  // Sends one Meta Pixel event through track.js. Only the order ID, amount and key ID are passed,
+  // never the buyer's details. A blocked or broken tracker must not affect the payment.
+  function track(event, data) {
+    try {
+      window.zxTrack[event]({ orderId: data.orderId, amount: data.amount, keyId: data.keyId });
+    } catch (e) { /* ignore */ }
+  }
+
   // ---------- Razorpay ----------
   function openPayment(data) {
     var rzp = new window.Razorpay({
@@ -201,6 +209,7 @@
       handler: function () {
         lastOrder = null;
         showSuccess(data.email);
+        track("purchase", data);
       },
       modal: {
         ondismiss: function () {
@@ -210,6 +219,7 @@
       }
     });
     rzp.open();
+    track("initiateCheckout", data);
   }
 
   async function createOrder(details) {

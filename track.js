@@ -13,3 +13,115 @@
     localStorage.setItem("zx_track", JSON.stringify({ savedAt: Date.now(), values: values }));
   } catch (e) { /* storage blocked: ignore */ }
 })();
+
+
+// Meta Pixel (browser side). Used on the landing page and checkout page only.
+// Real events go out only on LIVE_HOST, or in a tab opened with ?pixeltest=1. Anywhere else they are logged.
+// Never pass the buyer's name, email or phone to anything in here.
+(function () {
+  "use strict";
+
+  var PIXEL_ID = "1486554342897347";
+  var LIVE_HOST = "build.zyvextech.co";
+  var TEST_KEY = "zx_pixeltest";
+  var LANDING_VALUE = 799; // rupees
+
+  var isLanding = /^\/(?:index(?:\.html)?)?$/.test(location.pathname);
+  var isCheckout = /^\/checkout(?:\.html)?\/?$/.test(location.pathname);
+  if (!isLanding && !isCheckout) return;
+  if (window.top !== window.self) return; // phone.html shows the landing page in a frame: not a real visit
+
+  // The Pixel reports the page URL and referrer to Meta. If checkout.js ever fails to load, the browser
+  // submits the form by itself and puts the buyer's details in the URL, so nothing may be sent then.
+  var PERSONAL = /[?&](?:name|email|confirmEmail|phone)=/i;
+  if (PERSONAL.test(location.search) || PERSONAL.test(document.referrer)) return;
+
+  function store(key, value) {
+    try {
+      if (value === undefined) return sessionStorage.getItem(key);
+      sessionStorage.setItem(key, value);
+    } catch (e) { /* storage blocked: ignore */ }
+    return null;
+  }
+
+  var testMode = false;
+  try { testMode = new URLSearchParams(location.search).get("pixeltest") === "1"; } catch (e) { /* ignore */ }
+  if (testMode) store(TEST_KEY, "1");
+  else testMode = store(TEST_KEY) === "1";
+
+  var live = testMode || location.hostname === LIVE_HOST;
+
+  function send(name, params, eventID, logOnly) {
+    try {
+      if (!live || logOnly) {
+        console.log(["[track] would send", name, params && JSON.stringify(params), eventID].filter(Boolean).join(" "));
+      } else if (eventID) {
+        window.fbq("track", name, params, { eventID: eventID });
+      } else if (params) {
+        window.fbq("track", name, params);
+      } else {
+        window.fbq("track", name);
+      }
+    } catch (e) { /* tracking must never break the page */ }
+  }
+
+  function product(value) {
+    return {
+      content_name: "AI Video Editing With Claude",
+      content_ids: ["ai-video-editing-claude"],
+      content_type: "product",
+      currency: "INR",
+      value: value
+    };
+  }
+
+  // True only the first time an event ID is seen. Memory covers browsers that block sessionStorage.
+  var seen = {};
+  function firstTime(eventID) {
+    var key = "zx_sent_" + eventID;
+    if (seen[key] || store(key)) return false;
+    seen[key] = true;
+    store(key, "1");
+    return true;
+  }
+
+  // order: { orderId, amount (paise), keyId } from /api/create-order
+  function sendOrderEvent(name, prefix, order, logOnly) {
+    try {
+      var eventID = prefix + order.orderId;
+      if (firstTime(eventID)) send(name, product(order.amount / 100), eventID, logOnly);
+    } catch (e) { /* tracking must never break checkout */ }
+  }
+
+  // Called by checkout.js.
+  window.zxTrack = {
+    initiateCheckout: function (order) {
+      sendOrderEvent("InitiateCheckout", "ic_", order, false);
+    },
+    purchase: function (order) {
+      // Razorpay test payments are not real sales.
+      var testPayment = /^rzp_test_/.test(order && order.keyId);
+      sendOrderEvent("Purchase", "purchase_", order, testPayment && !testMode);
+    }
+  };
+
+  if (live) {
+    try {
+      // Meta's standard base code.
+      !function(f,b,e,v,n,t,s)
+      {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+      n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+      if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+      n.queue=[];t=b.createElement(e);t.async=!0;
+      t.src=v;s=b.getElementsByTagName(e)[0];
+      s.parentNode.insertBefore(t,s)}(window, document,'script',
+      'https://connect.facebook.net/en_US/fbevents.js');
+      window.fbq.disablePushState = true; // no extra PageView when the URL changes without a page load
+      window.fbq("set", "autoConfig", false, PIXEL_ID); // no automatic button or page events
+      window.fbq("init", PIXEL_ID);
+    } catch (e) { /* tracking must never break the page */ }
+  }
+
+  send("PageView");
+  if (isLanding) send("ViewContent", product(LANDING_VALUE));
+})();
