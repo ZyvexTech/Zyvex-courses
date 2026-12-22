@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout | Zyvex Tech</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="img/logo-icon.png">
+<link rel="preload" href="fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://checkout.razorpay.com">
+<link rel="stylesheet" href="style.css">
+<style>
+.bar,.bar p{justify-content:center}
+.co{background:linear-gradient(#a5f8f8,#e4fdfd 300px,#fff 520px);padding:32px 24px 96px}
+.co-in{max-width:1240px;margin:0 auto}
+.co-logo{display:block;width:150px;margin:0 auto 44px}.co-logo img{width:150px;height:auto}
+
+.co-grid{display:grid;grid-template-columns:minmax(0,1fr) 400px;grid-template-areas:"title ." "side form";gap:24px 40px;align-items:start}
+.co-title{grid-area:title}.co-card{grid-area:form}.side{grid-area:side}
+
+
+.co-title h1{margin:0;font-size:52px;line-height:1.05;letter-spacing:-2.2px}
+
+/* order summary */
+.side{display:flex;flex-direction:column;gap:16px}
+.sum{border-radius:20px;border:1px solid var(--line);background:#fff;overflow:hidden;box-shadow:0 18px 50px rgba(2,68,55,.10)}
+.sum-pic{height:150px;overflow:hidden;display:grid;place-items:start center;padding-top:26px;background:radial-gradient(circle at 50% 30%,#0fb5a8,#024437 85%)}
+.sum-pic img{width:132px;height:auto;border-radius:6px;box-shadow:0 20px 44px rgba(0,30,26,.45);transform:rotate(-3deg)}
+.sum-body{padding:24px 28px 26px}
+.sum h2{font-size:22px;line-height:1.2;letter-spacing:-.5px}
+.thumb{display:none}
+.sum-inc{margin-top:6px;font-size:15px;line-height:1.45;color:var(--mu)}
+.bill{margin-top:20px;font-size:15px}
+.bill div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:7px 0}
+.bill dt{color:var(--mu)}.bill dd{font-family:"Inter V";font-weight:600}
+.bill s{color:var(--mu);font-weight:500}
+.bill .off dd{color:var(--gr)}
+.bill .tot{margin-top:8px;padding-top:14px;border-top:1px solid var(--line)}
+.bill .tot dt{color:var(--ink);font:700 17px "Inter V"}
+.bill .tot dd{font:800 40px/1 "Inter V";letter-spacing:-1.6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.chips li{display:inline-flex;align-items:center;gap:7px;background:var(--dk);color:#7dfdfe;border-radius:100px;padding:7px 13px 7px 11px;font:700 13px/1.2 "Inter V";letter-spacing:-.1px}
+.chips svg{font-size:14px;color:var(--ac)}
+.inc{border-radius:20px;border:1px solid var(--line);background:#fff;padding:24px 28px 8px;box-shadow:0 18px 50px rgba(2,68,55,.10)}
+.inc h2{font-size:20px;letter-spacing:-.4px}
+.inc ul{margin-top:6px}
+.inc li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;padding:16px 0;border-bottom:1px solid var(--line)}
+.inc li:last-child{border-bottom:0}
+.inc-ic{width:44px;height:44px;border-radius:12px;background:var(--ac);color:#000;display:grid;place-items:center;font-size:21px}
+.inc h3{font-family:"Mona V",system-ui,sans-serif;font-weight:800;font-stretch:125%;font-size:14px;letter-spacing:.3px;color:var(--dk)}
+.inc p{margin-top:4px;font-size:14.5px;line-height:1.45;color:var(--mu)}.inc p b{color:var(--ink);font-weight:600}
+.stack{display:flex;flex-direction:column;gap:16px}
+.ask{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;text-align:center;color:var(--mu)}
+.ask a{white-space:nowrap;color:var(--at);font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.sum-plan{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--card);font-size:13.5px;font-weight:600;color:var(--dk)}
+
+/* form */
+.co-card{border-radius:20px;border:1px solid var(--line);background:#fff;padding:26px 26px 24px;box-shadow:0 18px 50px rgba(2,68,55,.10)}
+@media(min-width:1101px){.co-card{align-self:stretch;display:flex;flex-direction:column}#checkout-area{flex:1;display:flex;flex-direction:column}.ask{margin-top:auto}#checkout-form{margin-bottom:16px}}
+.co-card h2{font-size:22px;letter-spacing:-.5px;margin-bottom:4px}
+.row2{display:grid;grid-template-columns:1fr;gap:0}
+.fld{margin-top:14px}
+.fld label{display:block;font:600 14px/1.3 "Inter V";letter-spacing:-.2px;margin-bottom:6px}
+.inp,.tel{width:100%;height:48px;border:1px solid rgba(2,68,55,.3);border-radius:12px;background:#fff;font:400 16px "Mona V",system-ui,sans-serif;color:var(--ink)}
+.inp{padding:0 16px}
+.inp:focus,.tel:focus-within{outline:3px solid var(--at);outline-offset:1px;border-color:var(--at)}
+.tel{display:flex;align-items:center;overflow:hidden}
+.tel span{flex:none;align-self:stretch;display:grid;place-items:center;padding:0 14px;background:var(--card);border-right:1px solid var(--line);font-weight:600}
+.tel input{flex:1;min-width:0;height:100%;border:0;padding:0 16px;font:inherit;color:inherit;background:none}
+.tel input:focus{outline:none}
+[aria-invalid="true"].inp,.tel:has([aria-invalid="true"]){border-color:#c9303e}
+.hint{margin-top:8px;font-size:13px;color:var(--mu)}
+.err{margin-top:6px;font-size:14px;font-weight:600;color:#b3261e}.err:empty{display:none}
+.chk{display:flex;gap:10px;align-items:flex-start;margin-top:16px;font-size:14px;cursor:pointer}
+.chk input{flex:none;width:20px;height:20px;margin-top:1px;accent-color:var(--dk);cursor:pointer}
+.hp{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
+.form-err{margin-top:20px;padding:12px 14px;border-radius:12px;background:#fdecee;border:1px solid #f3c3c8;color:#8f1d27;font-size:14.5px;font-weight:600}.form-err:empty{display:none}
+.co-pay.btn{display:flex;width:100%;min-width:0;max-width:none;height:52px;margin-top:20px}
+.co-pay:disabled{opacity:.75;cursor:progress;animation:none;transform:none}.co-pay:disabled:after{display:none}
+.fine{margin-top:12px;font-size:12.5px;text-align:center;line-height:1.5;color:var(--mu)}
+.fine a,.done a{color:var(--at);text-decoration:underline;text-underline-offset:2px}
+
+.done{padding-top:8px}
+.done .ic{width:64px;height:64px;border-radius:50%;background:var(--ac);color:#000;display:grid;place-items:center;font-size:30px}
+.done h2{margin-top:22px;font-size:36px}
+.done h2:focus{outline:none}
+.done p{margin-top:14px;max-width:520px;font-size:17px;line-height:1.5;color:var(--mu)}
+.done b{color:var(--ink);overflow-wrap:anywhere}
+
+@media(min-width:1101px){
+ .sum{display:grid;grid-template-columns:220px minmax(0,1fr)}
+ .sum-pic{height:auto;place-items:center;padding:0}
+ .sum-pic img{width:150px}
+ .sum-body{padding:26px 30px 26px}
+ .inc{padding:24px 28px 26px}
+ .inc ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:18px}
+ .inc li{grid-template-columns:1fr;align-content:start;gap:12px;padding:0;border:0}
+}
+@media(max-width:1100px){
+ .co-grid{display:flex;flex-direction:column;align-items:stretch;gap:24px;max-width:600px;margin:0 auto}
+ .side,.stack{display:contents}
+ .co-title{order:1}.sum{order:2}.co-card{order:3}.inc{order:4}
+}
+@media(max-width:809px){
+ .co{padding:24px 16px 64px}.co-logo{margin-bottom:28px}.co-logo,.co-logo img{width:130px}
+ .co-title h1{font-size:36px;letter-spacing:-1.4px}
+ .sum-pic{display:none}
+ .sum-head{display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;align-items:start}
+ .thumb{display:block;width:56px;height:auto;border-radius:4px;box-shadow:0 8px 18px rgba(2,68,55,.25);transform:rotate(-3deg);margin-top:2px}
+ .sum h2{font-size:20px}.sum-inc{font-size:14.5px}
+ .bill{margin-top:14px}.bill div{padding:5px 0}
+ .inc{padding:20px 18px 4px}.inc li{grid-template-columns:40px minmax(0,1fr);gap:12px}.inc-ic{width:40px;height:40px;font-size:19px}
+ .sum-body{padding:20px 18px 22px}
+ .bill .tot dd{font-size:34px}
+ .co-card{padding:22px 18px 20px}
+ .done h2{font-size:30px}
+}
+</style>
+<script src="track.js" defer></script>
+<script src="checkout.js" defer></script>
+</head>
+<body>
+<header class="bar"><p><img src="img/logo-icon.png" alt="" width="18" height="20"><span>Launch price: the full setup is ₹799 instead of ₹1,499</span></p></header>
+
+<main class="co">
+<div class="co-in">
+  <a class="co-logo" href="/" aria-label="Zyvex Tech home"><img src="img/logo-horizontal-black-text.png" alt="Zyvex Tech" width="700" height="198"></a>
+
+  <div class="co-grid">
+    <div class="co-title"><h1>Complete Your Order</h1></div>
+
+    <div class="co-card">
+      <div id="checkout-area">
+        <h2 id="form-title">Your Details</h2>
+        <form id="checkout-form" novalidate aria-labelledby="form-title">
+          <div class="row2">
+            <div class="fld">
+              <label for="f-name">Name</label>
+              <input class="inp" id="f-name" name="name" type="text" autocomplete="name" maxlength="80" required aria-describedby="e-name">
+              <p class="err" id="e-name" aria-live="polite"></p>
+            </div>
+            <div class="fld">
+              <label for="f-phone">WhatsApp number</label>
+              <div class="tel"><span aria-hidden="true">+91</span><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="16" required aria-describedby="e-phone"></div>
+              <p class="err" id="e-phone" aria-live="polite"></p>
+            </div>
+          </div>
+          <div class="row2">
+            <div class="fld">
+              <label for="f-email">Gmail or Google account email</label>
+              <input class="inp" id="f-email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required aria-describedby="h-email e-email">
+              <p class="err" id="e-email" aria-live="polite"></p>
+            </div>
+            <div class="fld">
+              <label for="f-confirm">Confirm email</label>
+              <input class="inp" id="f-confirm" name="confirmEmail" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required aria-describedby="e-confirmEmail">
+              <p class="err" id="e-confirmEmail" aria-live="polite"></p>
+            </div>
+          </div>
+          <p class="hint" id="h-email">Your course folder opens only with this Google account.</p>
+          <label class="chk"><input id="f-consent" name="whatsappConsent" type="checkbox">Send me reminders and offers on WhatsApp</label>
+          <div class="hp" aria-hidden="true"><label for="f-company">Company</label><input id="f-company" name="company" type="text" tabindex="-1" autocomplete="off"></div>
+          <p class="form-err" id="form-err" role="alert"></p>
+          <button class="btn wide co-pay" id="pay-btn" type="submit"><img src="img/logo-icon.png" alt="" width="18" height="20"><span id="pay-label">PAY ₹799</span></button>
+          <p class="fine">Secure payment by Razorpay. By paying, you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/refund" target="_blank" rel="noopener">Refund Policy</a>.</p>
+        </form>
+        <p class="ask">Questions before you buy? WhatsApp us at <a href="https://wa.me/917306338097" target="_blank" rel="noopener">+91 73063 38097</a></p>
+      </div>
+    </div>
+
+    <aside class="side" aria-label="Your order">
+      <div class="sum">
+        <div class="sum-pic"><img src="img/guide-cover.jpg" alt="Cover of the setup guide" width="900" height="1273"></div>
+        <div class="sum-body">
+          <div class="sum-head">
+            <img class="thumb" src="img/guide-cover.jpg" alt="" width="900" height="1273">
+            <div><h2>AI Video Editing With Claude</h2>
+            <p class="sum-inc">The setup video, the guide PDF with 9 prompts and the starter kit.</p></div>
+          </div>
+          <dl class="bill">
+            <div><dt>Regular price</dt><dd><s>₹1,499</s></dd></div>
+            <div class="off"><dt>Launch price</dt><dd>Save ₹700</dd></div>
+            <div class="tot"><dt>Total</dt><dd>₹799</dd></div>
+          </dl>
+          <ul class="chips" aria-label="Good to know">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19.500 7"/></svg>One-time payment</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19.500 7"/></svg>Instant access after payment</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19.500 7"/></svg>Download and keep</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19.500 7"/></svg>No expiry</li>
+          </ul>
+          <p class="sum-plan">Paid Claude plan needed, not included</p>
+        </div>
+      </div>
+      <div class="stack">
+      <section class="inc" aria-labelledby="inc-title">
+        <h2 id="inc-title">What You Get</h2>
+        <ul>
+          <li><span class="inc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.500" y="6" width="13.500" height="12" rx="3"/><path d="m16 10.500 5.500-3.200v9.400L16 13.500z"/></svg></span><div><h3>SETUP VIDEO</h3><p>A <b>video you can download</b> and keep. I do the full setup on my screen, then shoot clips, edit them in front of you and show the finished reel.</p></div></li>
+          <li><span class="inc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.500h8l4.500 4.500v14.500H6zM14 2.500V7h4.500M9 12h6.500M9 16h6.500"/></svg></span><div><h3>GUIDE PDF</h3><p>A <b>PDF you can download</b>, with 9 ready prompts that install every tool you need. Copy, paste, wait. Mac and Windows fixes included.</p></div></li>
+          <li><span class="inc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.500A1.500 1.500 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v9.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18.500z"/></svg></span><div><h3>STARTER KIT</h3><p>The ready-made folder I use: raw clips, references, brand kit, edited videos and a rules file for Claude.</p></div></li>
+        </ul>
+      </section>
+      </div>
+    </aside>
+  </div>
+</div>
+</main>
+
+<footer><img src="img/logo-horizontal-black-text.png" alt="Zyvex Tech" width="700" height="198" loading="lazy">
+<p><a href="https://www.zyvextech.co/">zyvextech.co</a></p>
+<p><a href="/about">About</a> | <a href="/contact">Contact</a> | <a href="/terms">Terms</a> | <a href="/privacy">Privacy</a> | <a href="/refund">Refund Policy</a> | <a href="/delivery">Delivery Policy</a></p>
+<p>This setup is made by Zyvex Tech (Zyvex LLP). It is not made or endorsed by Anthropic. Claude is a trademark of Anthropic. Your results depend on your recording and the feedback you give.</p>
+<p>©2026 Zyvex LLP. All Rights Reserved</p></footer>
+</body></html>
