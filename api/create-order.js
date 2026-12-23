@@ -1,5 +1,5 @@
-import { getSupabase } from "../lib/supabase.js";
-import { createRazorpayOrder } from "../lib/razorpay.js";
+import { getSupabase } from "./_lib/supabase.js";
+import { createRazorpayOrder } from "./_lib/razorpay.js";
 
 const REQUIRED_ENV = [
   "SUPABASE_URL",

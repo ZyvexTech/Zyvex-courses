@@ -3,9 +3,9 @@
 // as raw bytes with request.arrayBuffer(). With the classic (req, res) handler,
 // Vercel's Node helpers consume the request stream before the handler runs.
 import crypto from "node:crypto";
-import { getSupabase } from "../lib/supabase.js";
-import { grantAccess, sendAccessAlert } from "../lib/access.js";
-import { sendPurchase } from "../lib/meta-capi.js";
+import { getSupabase } from "./_lib/supabase.js";
+import { grantAccess, sendAccessAlert } from "./_lib/access.js";
+import { sendPurchase } from "./_lib/meta-capi.js";
 
 const REQUIRED_ENV = ["RAZORPAY_WEBHOOK_SECRET", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
 

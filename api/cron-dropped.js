@@ -2,9 +2,9 @@
 // Then retries course access for paid orders that did not get it.
 // Web-standard handler (named GET export), the same style as api/razorpay-webhook.js.
 import crypto from "node:crypto";
-import { getSupabase } from "../lib/supabase.js";
-import { sendDroppedReminder } from "../lib/reminders.js";
-import { grantAccess, isTemporaryAccessError, sendAccessAlert } from "../lib/access.js";
+import { getSupabase } from "./_lib/supabase.js";
+import { sendDroppedReminder } from "./_lib/reminders.js";
+import { grantAccess, isTemporaryAccessError, sendAccessAlert } from "./_lib/access.js";
 
 const DROP_AFTER_MINUTES = 30;
 const MAX_ROWS = 500;
