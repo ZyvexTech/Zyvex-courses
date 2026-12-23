@@ -39,6 +39,11 @@
   var company = document.getElementById("f-company");
   var payLabel = btnLabel.textContent;
 
+  // Inside the Instagram and Facebook apps, Razorpay may leave this page to take the payment.
+  // It then returns through /api/payment-return.
+  var IN_APP = /Instagram|FBAN|FBAV|FB_IAB/.test(navigator.userAgent);
+  var SAVED_KEY = "zx_payment";
+
   var busy = false;
   var lastOrder = null; // { key, data } of the last order created, reused if details do not change
 
@@ -194,9 +199,60 @@
     } catch (e) { /* ignore */ }
   }
 
+  // ---------- in-app browsers: keep the order while the buyer is on Razorpay's page ----------
+  function savePayment(data) {
+    try {
+      sessionStorage.setItem(SAVED_KEY, JSON.stringify({
+        orderId: data.orderId, amount: data.amount, keyId: data.keyId,
+        name: data.name, email: data.email, phone: data.phone, consent: consent.checked
+      }));
+    } catch (e) { /* storage blocked: ignore */ }
+  }
+
+  function readPayment() {
+    try { return JSON.parse(sessionStorage.getItem(SAVED_KEY) || "null"); } catch (e) { return null; }
+  }
+
+  function clearPayment() {
+    try { sessionStorage.removeItem(SAVED_KEY); } catch (e) { /* storage blocked: ignore */ }
+  }
+
+  // Handles /checkout?payment=success&order=... and /checkout?payment=failed from /api/payment-return.
+  // The link alone proves nothing: success is shown only for the order this tab saved.
+  function handleReturn() {
+    var params = new URLSearchParams(location.search);
+    var payment = params.get("payment");
+    var orderId = params.get("order");
+    if (payment !== "success" && payment !== "failed") return;
+
+    params.delete("payment");
+    params.delete("order");
+    var rest = params.toString();
+    history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+
+    var saved = readPayment();
+    if (payment === "success") {
+      if (!saved || !saved.orderId || saved.orderId !== orderId) return;
+      clearPayment();
+      showSuccess(saved.email);
+      track("purchase", saved);
+      return;
+    }
+
+    if (saved) {
+      fields.name.value = str(saved.name);
+      fields.phone.value = str(saved.phone).replace(/^\+91/, ""); // the field already shows +91
+      fields.email.value = str(saved.email);
+      fields.confirmEmail.value = str(saved.email);
+      consent.checked = saved.consent === true;
+    }
+    formErr.textContent = DISMISSED;
+    formErr.scrollIntoView({ block: "center" }); // it is below the order summary on phones
+  }
+
   // ---------- Razorpay ----------
   function openPayment(data) {
-    var rzp = new window.Razorpay({
+    var options = {
       key: data.keyId,
       order_id: data.orderId,
       amount: data.amount,
@@ -208,6 +264,7 @@
       theme: { color: "#024437" },
       handler: function () {
         lastOrder = null;
+        if (IN_APP) clearPayment();
         showSuccess(data.email);
         track("purchase", data);
       },
@@ -217,7 +274,13 @@
           formErr.textContent = DISMISSED;
         }
       }
-    });
+    };
+    if (IN_APP) {
+      options.callback_url = location.origin + "/api/payment-return";
+      options.redirect = true;
+      savePayment(data);
+    }
+    var rzp = new window.Razorpay(options);
     rzp.open();
     track("initiateCheckout", data);
   }
@@ -297,4 +360,15 @@
       if (fields[f].getAttribute("aria-invalid") === "true") setFieldError(f, "");
     });
   });
+
+  // Back from Razorpay's page can restore this page as it was, with the button still on "Please wait...".
+  if (IN_APP) {
+    window.addEventListener("pageshow", function (e) {
+      if (!e.persisted || !busy) return;
+      setBusy(false);
+      formErr.textContent = DISMISSED;
+    });
+  }
+
+  try { handleReturn(); } catch (e) { /* the form still works */ }
 })();
