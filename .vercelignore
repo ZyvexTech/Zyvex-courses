@@ -1,0 +1,6 @@
+# Files the website and functions do not need. Vercel publishes the project root, so list private files here.
+# Do not add api, package.json or package-lock.json: the functions need them.
+/supabase
+*.sql
+*.md
+.env*
