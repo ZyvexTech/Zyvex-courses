@@ -1,5 +1,6 @@
 {
   "cleanUrls": true,
+  "regions": ["bom1"],
   "crons": [
     { "path": "/api/cron-dropped", "schedule": "*/15 * * * *" }
   ]

@@ -1,5 +1,5 @@
 import { getSupabase } from "../lib/supabase.js";
-import { getRazorpay } from "../lib/razorpay.js";
+import { createRazorpayOrder } from "../lib/razorpay.js";
 
 const REQUIRED_ENV = [
   "SUPABASE_URL",
@@ -143,7 +143,7 @@ export default async function handler(req, res) {
 
     let rzpOrder;
     try {
-      rzpOrder = await getRazorpay().orders.create({
+      rzpOrder = await createRazorpayOrder({
         amount,
         currency,
         receipt: rowId.slice(0, 30),
