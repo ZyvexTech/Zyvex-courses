@@ -4,7 +4,7 @@
 // Vercel's Node helpers consume the request stream before the handler runs.
 import crypto from "node:crypto";
 import { getSupabase } from "../lib/supabase.js";
-import { grantAccess } from "../lib/access.js";
+import { grantAccess, sendAccessAlert } from "../lib/access.js";
 import { sendPurchase } from "../lib/meta-capi.js";
 
 const REQUIRED_ENV = ["RAZORPAY_WEBHOOK_SECRET", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
@@ -142,6 +142,8 @@ async function handlePaid(supabase, event, payment) {
   console.log("razorpay-webhook: marked paid", { ...log, rowId: row.id });
 
   // finally: the payment is real, so Meta is told even when granting or recording access fails.
+  // Only the event that marked the order paid gets here, so the team gets one alert per order.
+  let granted = false;
   try {
     let result;
     try {
@@ -152,6 +154,7 @@ async function handlePaid(supabase, event, payment) {
     }
 
     if (result?.granted === true) {
+      granted = true;
       const { error: accessError } = await supabase
         .from("orders")
         .update({ access_granted_at: new Date().toISOString() })
@@ -162,6 +165,7 @@ async function handlePaid(supabase, event, payment) {
     return reply(200, { ok: true });
   } finally {
     await reportPurchase(supabase, payment, log, true);
+    if (!granted) await sendAccessAlert(paidRow);
   }
 }
 
