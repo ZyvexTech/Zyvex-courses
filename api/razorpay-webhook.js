@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import { getSupabase } from "../lib/supabase.js";
 import { grantAccess } from "../lib/access.js";
+import { sendPurchase } from "../lib/meta-capi.js";
 
 const REQUIRED_ENV = ["RAZORPAY_WEBHOOK_SECRET", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
 
@@ -45,6 +46,33 @@ async function findOrder(supabase, razorpayOrderId) {
   return data;
 }
 
+// Reports the sale to Meta once per order. Never throws: a Meta or database problem here
+// must not affect the payment, course access or the webhook's response.
+async function reportPurchase(supabase, payment, log, justPaid) {
+  try {
+    // Read the row again: the other paid event may have sent the Purchase in the meantime.
+    const row = await findOrder(supabase, payment.order_id);
+    if (!row || row.meta_purchase_sent_at) return;
+    // Column missing (migration 003 not run yet): only the event that marked the order paid sends.
+    if (row.meta_purchase_sent_at === undefined && !justPaid) return;
+
+    const result = await sendPurchase(row, payment);
+    if (!result.sent) return;
+
+    const { error } = await supabase
+      .from("orders")
+      .update({ meta_purchase_sent_at: new Date().toISOString() })
+      .eq("id", row.id);
+    if (error) throw new DbError("set meta_purchase_sent_at", error);
+  } catch (err) {
+    console.error("razorpay-webhook: could not finish the Meta Purchase", {
+      ...log,
+      error: err?.message,
+      cause: err?.cause?.message,
+    });
+  }
+}
+
 async function handlePaid(supabase, event, payment) {
   const orderId = payment?.order_id;
   const paymentId = payment?.id;
@@ -61,25 +89,29 @@ async function handlePaid(supabase, event, payment) {
     return reply(200, { ok: true });
   }
   if (row.status === "paid") {
-    // Already paid but access never recorded: try granting access again.
-    if (!row.access_granted_at) {
-      console.log("razorpay-webhook: paid without access, retrying grantAccess", { ...log, rowId: row.id });
-      let retry;
-      try {
-        retry = await grantAccess(row);
-      } catch (err) {
-        console.error("razorpay-webhook: grantAccess failed", { ...log, rowId: row.id, error: err });
-        return reply(200, { ok: true });
+    try {
+      // Already paid but access never recorded: try granting access again.
+      if (!row.access_granted_at) {
+        console.log("razorpay-webhook: paid without access, retrying grantAccess", { ...log, rowId: row.id });
+        let retry;
+        try {
+          retry = await grantAccess(row);
+        } catch (err) {
+          console.error("razorpay-webhook: grantAccess failed", { ...log, rowId: row.id, error: err });
+          return reply(200, { ok: true });
+        }
+        if (retry?.granted === true) {
+          const { error: accessError } = await supabase
+            .from("orders")
+            .update({ access_granted_at: new Date().toISOString() })
+            .eq("id", row.id);
+          if (accessError) throw new DbError("set access_granted_at", accessError);
+        }
       }
-      if (retry?.granted === true) {
-        const { error: accessError } = await supabase
-          .from("orders")
-          .update({ access_granted_at: new Date().toISOString() })
-          .eq("id", row.id);
-        if (accessError) throw new DbError("set access_granted_at", accessError);
-      }
+      return reply(200, { ok: true });
+    } finally {
+      await reportPurchase(supabase, payment, log, false);
     }
-    return reply(200, { ok: true });
   }
 
   if (payment.amount !== row.amount_paise || payment.currency !== "INR") {
@@ -109,23 +141,28 @@ async function handlePaid(supabase, event, payment) {
   }
   console.log("razorpay-webhook: marked paid", { ...log, rowId: row.id });
 
-  let result;
+  // finally: the payment is real, so Meta is told even when granting or recording access fails.
   try {
-    result = await grantAccess(paidRow);
-  } catch (err) {
-    console.error("razorpay-webhook: grantAccess failed", { ...log, rowId: row.id, error: err });
+    let result;
+    try {
+      result = await grantAccess(paidRow);
+    } catch (err) {
+      console.error("razorpay-webhook: grantAccess failed", { ...log, rowId: row.id, error: err });
+      return reply(200, { ok: true });
+    }
+
+    if (result?.granted === true) {
+      const { error: accessError } = await supabase
+        .from("orders")
+        .update({ access_granted_at: new Date().toISOString() })
+        .eq("id", row.id);
+      if (accessError) throw new DbError("set access_granted_at", accessError);
+    }
+
     return reply(200, { ok: true });
+  } finally {
+    await reportPurchase(supabase, payment, log, true);
   }
-
-  if (result?.granted === true) {
-    const { error: accessError } = await supabase
-      .from("orders")
-      .update({ access_granted_at: new Date().toISOString() })
-      .eq("id", row.id);
-    if (accessError) throw new DbError("set access_granted_at", accessError);
-  }
-
-  return reply(200, { ok: true });
 }
 
 async function handleFailed(supabase, event, payment) {
