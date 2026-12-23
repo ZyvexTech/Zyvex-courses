@@ -163,7 +163,7 @@
     var p1 = el("p");
     p1.appendChild(document.createTextNode("We are sending your course folder link to "));
     p1.appendChild(el("b", email)); // email inserted as text, never as HTML
-    p1.appendChild(document.createTextNode(" and to your WhatsApp. It normally arrives within a few minutes. Check your inbox and spam folder."));
+    p1.appendChild(document.createTextNode(". It normally arrives within a few minutes. Check your inbox and spam folder."));
 
     var p2 = el("p");
     p2.appendChild(document.createTextNode("Wrong email or no link within 1 hour? WhatsApp us at "));
@@ -203,7 +203,7 @@
       currency: data.currency,
       name: "Zyvex Tech",
       description: "AI Video Editing With Claude",
-      image: location.origin + "/img/logo-icon.png",
+      image: "https://build.zyvextech.co/img/logo-icon.png",
       prefill: { name: data.name, email: data.email, contact: data.phone },
       theme: { color: "#024437" },
       handler: function () {
