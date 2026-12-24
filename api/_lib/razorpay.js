@@ -44,6 +44,19 @@ function canRetry(err) {
   return status === undefined || status === 429 || status >= 500;
 }
 
+// Every payment made on one Razorpay order, oldest first.
+// Returns null when Razorpay could not be reached or did not give a clear answer.
+export async function fetchOrderPayments(orderId) {
+  try {
+    const { items = [] } = await withTimeout(getRazorpay().orders.fetchPayments(orderId), ATTEMPT_TIMEOUT_MS);
+    return [...items].sort((a, b) => a.created_at - b.created_at);
+  } catch (err) {
+    const status = err?.statusCode;
+    console.error("razorpay: could not read the payments of an order", { orderId, status: status ?? "no response" });
+    return status === 400 || status === 404 ? [] : null; // 400: Razorpay does not know this order
+  }
+}
+
 // Creates a Razorpay order, trying again when Razorpay is busy or cannot be reached.
 // Throws the last error when every attempt fails.
 export async function createRazorpayOrder(params) {

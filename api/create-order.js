@@ -1,5 +1,7 @@
 import { getSupabase } from "./_lib/supabase.js";
 import { createRazorpayOrder } from "./_lib/razorpay.js";
+import { isMissingColumn, serverMode } from "./_lib/mode.js";
+import { dbCode, safeText } from "./_lib/log.js";
 
 const REQUIRED_ENV = [
   "SUPABASE_URL",
@@ -20,6 +22,7 @@ const TRACKING_FIELDS = [
 ];
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_BLOCKED_RE = /[,;<>"'\u2018\u2019\u201c\u201d]/;
 const PHONE_RE = /^(?:\+91|91|0)?([6-9]\d{9})$/;
 
 const GENERIC_ERROR = "Something went wrong. Please try again.";
@@ -71,7 +74,7 @@ function validate(body) {
   }
 
   const email = str(body.email).toLowerCase();
-  if (email.length > 254 || !EMAIL_RE.test(email)) {
+  if (email.length > 254 || !EMAIL_RE.test(email) || EMAIL_BLOCKED_RE.test(email)) {
     return { error: "Please enter a valid email address.", field: "email" };
   }
   const confirmEmail = str(body.confirmEmail).toLowerCase();
@@ -128,16 +131,18 @@ export default async function handler(req, res) {
       status: "started",
       amount_paise: amount,
       currency,
+      mode: serverMode(),
       user_agent: optional(req.headers["user-agent"]),
       ip: getIp(req),
     };
     for (const field of TRACKING_FIELDS) row[field] = optional(body[field]);
 
-    const { data: inserted, error: insertError } = await supabase
-      .from("orders")
-      .insert(row)
-      .select("id")
-      .single();
+    const insert = () => supabase.from("orders").insert(row).select("id").single();
+    let { data: inserted, error: insertError } = await insert();
+    if (isMissingColumn(insertError)) {
+      delete row.mode; // migration 005 not run yet
+      ({ data: inserted, error: insertError } = await insert());
+    }
     if (insertError) throw insertError;
     const rowId = inserted.id;
 
@@ -150,12 +155,16 @@ export default async function handler(req, res) {
         notes: { order_row_id: rowId, email },
       });
     } catch (rzpError) {
-      console.error("create-order: Razorpay order failed", { rowId, error: rzpError });
+      console.error("create-order: Razorpay order failed", {
+        rowId,
+        status: rzpError?.statusCode ?? "no response",
+        code: rzpError?.error?.code,
+      });
       const { error: failError } = await supabase
         .from("orders")
         .update({ status: "failed" })
         .eq("id", rowId);
-      if (failError) console.error("create-order: could not mark row failed", { rowId, error: failError });
+      if (failError) console.error("create-order: could not mark row failed", { rowId, code: dbCode(failError) });
       return res.status(502).json({ error: GENERIC_ERROR });
     }
 
@@ -175,7 +184,7 @@ export default async function handler(req, res) {
       phone,
     });
   } catch (err) {
-    console.error("create-order: server error", err);
+    console.error("create-order: server error", { code: err?.code, error: err instanceof Error ? safeText(err.message) : undefined });
     return res.status(500).json({ error: GENERIC_ERROR });
   }
 }

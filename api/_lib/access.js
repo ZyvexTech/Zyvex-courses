@@ -1,8 +1,12 @@
 // Course delivery: share the Drive folder with the buyer (Viewer only) and send the access email.
-import crypto from "node:crypto";
-import { getDrive, getGmail } from "./google.js";
+import { getDrive, googleCall, googleError } from "./google.js";
 import { getSupabase } from "./supabase.js";
-import { accessAlertEmail, accessEmail, notGoogleEmail } from "./email-templates.js";
+import { sendEmail } from "./mail.js";
+import { accessEmail, notGoogleEmail } from "./email-templates.js";
+import { sendTeamAlert } from "./alerts.js";
+import { otherPaidOrder, updateRow } from "./orders.js";
+import { modeMatches } from "./mode.js";
+import { dbCode, safeText } from "./log.js";
 
 const REQUIRED_ENV = [
   "GOOGLE_OAUTH_CLIENT_ID",
@@ -13,26 +17,20 @@ const REQUIRED_ENV = [
   "SUPPORT_WHATSAPP",
 ];
 
-// Team alerts go here when ALERT_EMAIL is not set. Also the account the emails are sent from.
-const TEAM_EMAIL = "course@zyvextech.co";
-const ALERT_TIMEOUT_MS = 5000;
+const GOOGLE_TIMEOUT_MS = 10000;
 
-// The only role this code ever grants.
+// The only role this code ever grants or removes.
 const ROLE = "reader";
+
+// Values of access_error while the folder is shared but the access email is not confirmed as sent.
+export const EMAIL_PENDING = ["email_sending", "email_failed"];
+// "email_sending" older than this means the function was stopped before the email finished.
+const EMAIL_CLAIM_MINUTES = 10;
+// Value of access_error after a refund removed the buyer's access.
+const ACCESS_REMOVED = "access_removed";
 
 function folderUrl(folderId) {
   return `https://drive.google.com/drive/folders/${folderId}`;
-}
-
-// Pulls status, reasons and message out of a googleapis (gaxios) error.
-function googleError(err) {
-  const apiError = err?.response?.data?.error;
-  const list = Array.isArray(apiError?.errors) ? apiError.errors : Array.isArray(err?.errors) ? err.errors : [];
-  return {
-    status: err?.response?.status ?? (typeof err?.code === "number" ? err.code : undefined),
-    reasons: list.map((e) => e?.reason).filter(Boolean),
-    message: String(apiError?.message ?? list[0]?.message ?? err?.message ?? "unknown error"),
-  };
 }
 
 // Drive refuses to share with an address that has no Google account when
@@ -46,171 +44,172 @@ function isNoGoogleAccount(info) {
   );
 }
 
-function shortMessage(message) {
-  return String(message).replace(/\s+/g, " ").trim().slice(0, 200);
-}
-
-// Row updates never throw: a failed write is logged and reported as false.
-async function updateRow(id, fields, step) {
-  const { error } = await getSupabase().from("orders").update(fields).eq("id", id);
-  if (error) {
-    console.error(`access: could not save ${step}`, { rowId: id, error: error.message });
-    return false;
-  }
-  return true;
-}
-
-function headerSafe(value) {
-  return String(value).replace(/[\r\n]+/g, " ").trim();
-}
-
-// Non-ASCII text is split into encoded words of at most 75 characters, the limit for mail headers.
-function encodeHeader(value) {
-  if (/^[\x20-\x7e]*$/.test(value) && !value.includes("=?")) return value;
-  const chunks = [""];
-  for (const char of value) {
-    if (Buffer.byteLength(chunks.at(-1) + char, "utf8") > 45) chunks.push("");
-    chunks[chunks.length - 1] += char;
-  }
-  return chunks.map((chunk) => `=?UTF-8?B?${Buffer.from(chunk, "utf8").toString("base64")}?=`).join("\r\n ");
-}
-
-function base64Body(content) {
-  return Buffer.from(content.replace(/\r?\n/g, "\r\n"), "utf8")
-    .toString("base64")
-    .replace(/.{76}/g, "$&\r\n");
-}
-
-// RFC 2822 message, multipart/alternative (plain text + HTML), UTF-8, base64url for Gmail.
-function buildRawMessage({ from, to, subject, text, html }) {
-  const boundary = `zyvex_${crypto.randomUUID()}`;
-  const message = [
-    `From: ${headerSafe(from)}`,
-    `To: ${headerSafe(to)}`,
-    `Subject: ${encodeHeader(headerSafe(subject))}`,
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    "",
-    `--${boundary}`,
-    'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    base64Body(text),
-    `--${boundary}`,
-    'Content-Type: text/html; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    base64Body(html),
-    `--${boundary}--`,
-    "",
-  ].join("\r\n");
-  return Buffer.from(message, "utf8").toString("base64url");
-}
-
-async function sendEmail(to, content) {
-  const raw = buildRawMessage({ from: process.env.MAIL_FROM, to, ...content });
-  await getGmail().users.messages.send({ userId: "me", requestBody: { raw } });
-}
-
+// Returns { granted, emailed }.
+// granted: the folder is shared. emailed: true sent, false failed, undefined another run is sending it now.
 export async function grantAccess(order) {
-  const missing = REQUIRED_ENV.filter((key) => !process.env[key]);
-  if (missing.length) {
-    console.error(`access: missing environment variables: ${missing.join(", ")}`, { rowId: order.id });
-    await updateRow(order.id, { access_error: "not_configured" }, "access_error");
+  if (order.status === "refunded") return { granted: false };
+  if (!modeMatches(order)) {
+    console.error("access: the order's mode does not match the Razorpay key, no access given", { rowId: order.id });
     return { granted: false };
   }
 
-  const folderId = process.env.COURSE_FOLDER_ID;
-  const supportWhatsapp = process.env.SUPPORT_WHATSAPP;
+  // Shared earlier, only the email is missing. A row corrected by hand has access_error NULL and is shared again.
+  const emailOnly = Boolean(order.drive_permission_id) && EMAIL_PENDING.includes(order.access_error);
 
+  const missing = REQUIRED_ENV.filter((key) => !process.env[key]);
+  if (missing.length) {
+    console.error(`access: missing environment variables: ${missing.join(", ")}`, { rowId: order.id });
+    await updateRow(order.id, { access_error: emailOnly ? "email_failed" : "not_configured" }, "access_error");
+    return { granted: emailOnly, emailed: false };
+  }
+
+  if (!emailOnly) {
+    const shared = await shareFolder(order);
+    if (!shared) return { granted: false };
+  }
+  return sendAccessEmail(order);
+}
+
+async function shareFolder(order) {
   // a) Share the folder as Viewer, without Google's own notification email.
   let permissionId;
   try {
-    const { data } = await getDrive().permissions.create({
-      fileId: folderId,
-      sendNotificationEmail: false,
-      supportsAllDrives: true,
-      fields: "id",
-      requestBody: { type: "user", role: ROLE, emailAddress: order.email },
-    });
+    const { data } = await googleCall(GOOGLE_TIMEOUT_MS, (options) =>
+      getDrive().permissions.create(
+        {
+          fileId: process.env.COURSE_FOLDER_ID,
+          sendNotificationEmail: false,
+          supportsAllDrives: true,
+          fields: "id",
+          requestBody: { type: "user", role: ROLE, emailAddress: order.email },
+        },
+        options
+      )
+    );
     permissionId = data.id;
   } catch (err) {
     const info = googleError(err);
 
     // b) The address has no Google account.
     if (isNoGoogleAccount(info)) {
-      console.error("access: buyer email is not a Google account", { rowId: order.id });
-      // Only the first time this row gets the error sends the email, so a second
-      // webhook event for the same payment does not email the buyer twice.
-      const { data: claimed, error } = await getSupabase()
-        .from("orders")
-        .update({ access_error: "no_google_account" })
-        .eq("id", order.id)
-        .or("access_error.is.null,access_error.neq.no_google_account")
-        .select("id")
-        .maybeSingle();
-      if (error) {
-        console.error("access: could not save access_error", { rowId: order.id, error: error.message });
-      } else if (claimed) {
-        try {
-          await sendEmail(order.email, notGoogleEmail({ name: order.name, email: order.email, supportWhatsapp }));
-          console.log("access: sent not-a-Google-account email", { rowId: order.id });
-        } catch (mailErr) {
-          console.error("access: could not send not-a-Google-account email", {
-            rowId: order.id,
-            error: shortMessage(googleError(mailErr).message),
-          });
-        }
-      }
-      return { granted: false };
+      await handleNoGoogleAccount(order);
+      return false;
     }
 
     // c) Any other Drive error.
-    const message = shortMessage(`drive ${info.status ?? ""} ${info.reasons.join(",")}: ${info.message}`);
+    const message = safeText(`drive ${info.status ?? ""} ${info.reasons.join(",")}: ${info.message}`);
     console.error("access: Drive share failed", { rowId: order.id, error: message });
     await updateRow(order.id, { access_error: message }, "access_error");
-    return { granted: false };
+    return false;
   }
 
-  // d) Shared. Record it, then send the access email.
-  await updateRow(order.id, { drive_permission_id: permissionId, access_error: null }, "drive_permission_id");
-  console.log("access: folder shared", { rowId: order.id, permissionId });
+  // d) Shared. Record it, unless the order was refunded in the meantime: then take the access back.
+  const { data: saved, error } = await getSupabase()
+    .from("orders")
+    .update({ drive_permission_id: permissionId })
+    .eq("id", order.id)
+    .neq("status", "refunded")
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    console.error("access: could not save drive_permission_id", { rowId: order.id, code: dbCode(error) });
+  } else if (!saved) {
+    console.error("access: order was refunded while the folder was being shared", { rowId: order.id });
+    await removeFolderAccess({ ...order, drive_permission_id: permissionId });
+    return false;
+  }
+  console.log("access: folder shared", { rowId: order.id });
+  return true;
+}
 
-  // Claim the email first so two events arriving together cannot both send it.
+async function handleNoGoogleAccount(order) {
+  console.error("access: buyer email is not a Google account", { rowId: order.id });
+  // Only the first time this row gets the error sends the email, so a second
+  // webhook event for the same payment does not email the buyer twice.
+  const { data: claimed, error } = await getSupabase()
+    .from("orders")
+    .update({ access_error: "no_google_account" })
+    .eq("id", order.id)
+    .or("access_error.is.null,access_error.neq.no_google_account")
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    console.error("access: could not save access_error", { rowId: order.id, code: dbCode(error) });
+    return;
+  }
+  if (!claimed) return;
+  try {
+    await sendEmail({
+      from: process.env.MAIL_FROM,
+      to: order.email,
+      ...notGoogleEmail({ name: order.name, email: order.email, supportWhatsapp: process.env.SUPPORT_WHATSAPP }),
+      timeoutMs: GOOGLE_TIMEOUT_MS,
+    });
+    console.log("access: sent not-a-Google-account email", { rowId: order.id });
+  } catch (err) {
+    console.error("access: could not send not-a-Google-account email", {
+      rowId: order.id,
+      error: safeText(googleError(err).message),
+    });
+  }
+}
+
+// access_email_sent_at is written only after Gmail accepted the email. While it is being sent, access_error is
+// "email_sending", so two events arriving together cannot both send it.
+async function sendAccessEmail(order) {
+  const staleBefore = new Date(Date.now() - EMAIL_CLAIM_MINUTES * 60 * 1000).toISOString();
   const { data: claimed, error: claimError } = await getSupabase()
     .from("orders")
-    .update({ access_email_sent_at: new Date().toISOString() })
+    .update({ access_error: "email_sending" })
     .eq("id", order.id)
+    .neq("status", "refunded")
     .is("access_email_sent_at", null)
+    .or(`access_error.is.null,access_error.neq.email_sending,updated_at.lt."${staleBefore}"`)
     .select("id")
     .maybeSingle();
   if (claimError) {
-    console.error("access: could not claim access email", { rowId: order.id, error: claimError.message });
+    console.error("access: could not claim access email", { rowId: order.id, code: dbCode(claimError) });
     await updateRow(order.id, { access_error: "email_failed" }, "access_error");
-    return { granted: true };
+    return { granted: true, emailed: false };
   }
+
   if (!claimed) {
-    return { granted: true }; // already sent
+    const { data: row } = await getSupabase().from("orders").select("*").eq("id", order.id).maybeSingle();
+    if (row?.status === "refunded") return { granted: false };
+    if (!row?.access_email_sent_at) return { granted: true, emailed: undefined };
+    if (row.access_error) await updateRow(order.id, { access_error: null }, "access_error");
+    return { granted: true, emailed: true };
   }
 
   try {
-    await sendEmail(
-      order.email,
-      accessEmail({ name: order.name, email: order.email, folderUrl: folderUrl(folderId), supportWhatsapp })
-    );
-    console.log("access: access email sent", { rowId: order.id });
-  } catch (mailErr) {
-    console.error("access: access email failed", {
-      rowId: order.id,
-      error: shortMessage(googleError(mailErr).message),
+    await sendEmail({
+      from: process.env.MAIL_FROM,
+      to: order.email,
+      ...accessEmail({
+        name: order.name,
+        email: order.email,
+        folderUrl: folderUrl(process.env.COURSE_FOLDER_ID),
+        supportWhatsapp: process.env.SUPPORT_WHATSAPP,
+      }),
+      timeoutMs: GOOGLE_TIMEOUT_MS,
     });
-    await updateRow(order.id, { access_email_sent_at: null, access_error: "email_failed" }, "email_failed");
+  } catch (err) {
+    console.error("access: access email failed", { rowId: order.id, error: safeText(googleError(err).message) });
+    await updateRow(order.id, { access_error: "email_failed" }, "email_failed");
+    return { granted: true, emailed: false };
   }
-  return { granted: true };
+
+  console.log("access: access email sent", { rowId: order.id });
+  const sent = { access_email_sent_at: new Date().toISOString(), access_error: null };
+  // Tried twice: without this record the cron would send the email again.
+  if (!(await updateRow(order.id, sent, "access_email_sent_at"))) {
+    await updateRow(order.id, sent, "access_email_sent_at");
+  }
+  return { granted: true, emailed: true };
 }
 
 // True for a saved access_error that can go away by itself: Google 5xx, rate limits and network errors.
-// Reads the "drive <status> <reasons>: <message>" text written by grantAccess.
+// Reads the "drive <status> <reasons>: <message>" text written by shareFolder.
 export function isTemporaryAccessError(accessError) {
   const match = /^drive (?:(\d{3}) )?([^:]*):(.*)$/.exec(accessError ?? "");
   if (!match) return false;
@@ -219,50 +218,147 @@ export function isTemporaryAccessError(accessError) {
   return /E(?:TIMEDOUT|CONNRESET|CONNREFUSED|CONNABORTED|NOTFOUND|AI_AGAIN|PIPE|HOSTUNREACH|NETUNREACH)|time(?:d )?-?out|socket|network|fetch failed|premature close|aborted/i.test(message);
 }
 
-// Tells the team that a paid order has no course access. Never throws.
+// True for errors that go away once the team fixes the Google login or the settings in Vercel.
+export function isSetupAccessError(accessError) {
+  return accessError === "not_configured" || /^drive .*invalid_grant/.test(accessError ?? "");
+}
+
+const WRONG_EMAIL_STEPS = [
+  "Ask the buyer on WhatsApp for their correct Gmail or Google account email.",
+  "In Supabase, open the orders table, correct the email in this row and set access_error to NULL.",
+  "Access is retried automatically, normally within 30 minutes.",
+];
+
+// Telegram text, first line of the email and steps for each reason.
+function describeAccessProblem(accessError) {
+  const intro = "This buyer has paid but did not get course access.";
+  if (EMAIL_PENDING.includes(accessError)) {
+    return {
+      problem: "The course folder is shared, but the access email was not sent.",
+      steps: [
+        "The email is sent again automatically, normally within 30 minutes, for up to 14 days.",
+        "If the buyer contacts you first, send them the course folder link yourself.",
+      ],
+    };
+  }
+  if (accessError === "not_configured") {
+    return {
+      problem: "Paid but no course access: a Google or course setting is missing in Vercel.",
+      intro,
+      steps: [
+        "Find the missing names in the Vercel logs, add them in Vercel and redeploy.",
+        "Access is then retried automatically for up to 14 days after the order.",
+      ],
+    };
+  }
+  if (isSetupAccessError(accessError)) {
+    return {
+      problem: "Paid but no course access: the Google login has expired or was revoked. Every new buyer is affected.",
+      intro,
+      steps: [
+        "Create a new Google refresh token, save it in Vercel as GOOGLE_OAUTH_REFRESH_TOKEN and redeploy.",
+        "Access is then retried automatically for up to 14 days after the order.",
+      ],
+    };
+  }
+  if (accessError === "no_google_account") {
+    return { problem: "Paid but no course access: the buyer's email is not a Google account.", intro, steps: WRONG_EMAIL_STEPS };
+  }
+  if (accessError?.startsWith("drive ")) {
+    return { problem: "Paid but no course access: Google Drive could not share the folder.", intro, steps: WRONG_EMAIL_STEPS };
+  }
+  return { problem: "Paid but no course access. See the Vercel logs.", intro, steps: WRONG_EMAIL_STEPS };
+}
+
+// Tells the team that a paid order has no course access, or that its access email failed. Never throws.
 // Sent once per order; again: true sends a new one after a manual fix that failed too.
 export async function sendAccessAlert(order, { again = false } = {}) {
-  let timer;
   try {
     // Read the row again: it has the reason, and access may have been granted in the meantime.
     const { data, error } = await getSupabase().from("orders").select("*").eq("id", order.id).maybeSingle();
-    if (error) console.error("access: could not read the order for the alert", { rowId: order.id, error: error.message });
+    if (error) console.error("access: could not read the order for the alert", { rowId: order.id, code: dbCode(error) });
     const row = data ?? order;
-    if (row.access_granted_at || (row.access_alert_sent_at && !again)) return;
+    if (row.status === "refunded") return;
+    if (row.access_granted_at && row.access_error !== "email_failed") return;
+    if (row.access_alert_sent_at && !again) return;
 
-    const to = process.env.ALERT_EMAIL || TEAM_EMAIL;
-    const from = process.env.MAIL_FROM || TEAM_EMAIL; // MAIL_FROM itself may be what is missing
-    await Promise.race([
-      sendEmail(to, { from, ...accessAlertEmail(row) }),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out")), ALERT_TIMEOUT_MS);
-      }),
-    ]);
-    console.log("access: team alert sent", { rowId: order.id });
-    await updateRow(order.id, { access_alert_sent_at: new Date().toISOString() }, "access_alert_sent_at");
+    const sent = await sendTeamAlert({
+      ...describeAccessProblem(row.access_error),
+      subject: `Paid but no access: ${row.name}`,
+      order: row,
+      orderId: row.razorpay_order_id,
+      paymentId: row.razorpay_payment_id,
+      details: [["Reason", row.access_error || "unknown (see the Vercel logs)"]],
+    });
+    if (sent) await updateRow(order.id, { access_alert_sent_at: new Date().toISOString() }, "access_alert_sent_at");
   } catch (err) {
-    console.error("access: team alert failed", { rowId: order.id, error: shortMessage(googleError(err).message) });
-  } finally {
-    clearTimeout(timer);
+    console.error("access: team alert failed", { rowId: order.id, error: safeText(err?.message) });
   }
 }
 
-// Removes the buyer's Viewer access. Not wired to anything yet.
-export async function revokeAccess(order) {
-  if (!order.drive_permission_id) {
-    console.error("access: no drive_permission_id to revoke", { rowId: order.id });
-    return { revoked: false };
+async function findPermissionId(email) {
+  const wanted = String(email).toLowerCase();
+  let pageToken;
+  do {
+    const { data } = await googleCall(GOOGLE_TIMEOUT_MS, (options) =>
+      getDrive().permissions.list(
+        {
+          fileId: process.env.COURSE_FOLDER_ID,
+          supportsAllDrives: true,
+          pageSize: 100,
+          pageToken,
+          fields: "nextPageToken,permissions(id,emailAddress)",
+        },
+        options
+      )
+    );
+    const match = data.permissions?.find((p) => p.emailAddress?.toLowerCase() === wanted);
+    if (match) return match.id;
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+  return null;
+}
+
+// Removes the buyer's Viewer access after a refund. Returns "removed", "kept" (another paid order uses the
+// same account), "none" (nothing was shared) or "failed". Throws DbError when the other orders cannot be read.
+export async function removeFolderAccess(order) {
+  if (order.access_error === ACCESS_REMOVED) return "removed";
+  if (
+    (await otherPaidOrder(order)) ||
+    // The same Google account written differently, such as with and without dots, has the same permission.
+    (order.drive_permission_id && (await otherPaidOrder(order, "drive_permission_id")))
+  ) {
+    console.log("access: kept, another paid order uses the same account", { rowId: order.id });
+    return "kept";
   }
+  if (!order.drive_permission_id && order.access_error === "no_google_account") return "none";
+
+  const target = { fileId: process.env.COURSE_FOLDER_ID, supportsAllDrives: true };
   try {
-    await getDrive().permissions.delete({
-      fileId: process.env.COURSE_FOLDER_ID,
-      permissionId: order.drive_permission_id,
-      supportsAllDrives: true,
-    });
-    console.log("access: access revoked", { rowId: order.id });
-    return { revoked: true };
+    // No saved ID can still mean shared: the answer from Google, or the save, may have been lost.
+    const permissionId = order.drive_permission_id ?? (await findPermissionId(order.email));
+    if (!permissionId) return "none";
+    try {
+      const { data } = await googleCall(GOOGLE_TIMEOUT_MS, (options) =>
+        getDrive().permissions.get({ ...target, permissionId, fields: "id,role" }, options)
+      );
+      if (data.role !== ROLE) {
+        console.error("access: not removed, this person is more than a Viewer", { rowId: order.id });
+        return "failed";
+      }
+      await googleCall(GOOGLE_TIMEOUT_MS, (options) =>
+        getDrive().permissions.delete({ ...target, permissionId }, options)
+      );
+    } catch (err) {
+      const info = googleError(err);
+      const alreadyGone = info.status === 404 && /permission/i.test(info.message); // "File not found" is the folder
+      if (!alreadyGone) throw err;
+    }
   } catch (err) {
-    console.error("access: revoke failed", { rowId: order.id, error: shortMessage(googleError(err).message) });
-    return { revoked: false };
+    console.error("access: could not remove access", { rowId: order.id, error: safeText(googleError(err).message) });
+    return "failed";
   }
+  await updateRow(order.id, { drive_permission_id: null, access_error: ACCESS_REMOVED }, "removed access");
+  console.log("access: access removed", { rowId: order.id });
+  return "removed";
 }

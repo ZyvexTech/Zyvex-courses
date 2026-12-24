@@ -54,33 +54,35 @@ export function notGoogleEmail({ name, email, supportWhatsapp }) {
 }
 
 // Internal: goes to the team, never to the buyer.
-export function accessAlertEmail(order) {
-  const whatsappUrl = `https://wa.me/${String(order.phone ?? "").replace(/\D/g, "")}`;
-  const details = [
-    ["Name", order.name],
-    ["Phone", order.phone],
-    ["WhatsApp", whatsappUrl],
-    ["Email entered", order.email],
-    ["Amount", `\u20b9${order.amount_paise / 100}`],
-    ["Razorpay payment ID", order.razorpay_payment_id],
-    ["Razorpay order ID", order.razorpay_order_id],
-    ["Reason", order.access_error || "unknown (see the Vercel logs)"],
-  ].map(([label, value]) => [label, oneLine(value)]);
-  const steps = [
-    "Ask the buyer on WhatsApp for their correct Gmail or Google account email.",
-    "In Supabase, open the orders table, correct the email in this row and set access_error to NULL.",
-    "Access is retried automatically, normally within 30 minutes.",
-  ];
+// order: the orders row, when there is one. details: extra [label, value] lines. steps: what to do.
+export function teamAlertEmail({ subject, intro, problem, order, orderId, paymentId, details = [], steps = [] }) {
+  const whatsappUrl = order && `https://wa.me/${String(order.phone ?? "").replace(/\D/g, "")}`;
+  const lines = [
+    ...(order
+      ? [
+          ["Name", order.name],
+          ["Phone", order.phone],
+          ["WhatsApp", whatsappUrl],
+          ["Email entered", order.email],
+          ["Amount", `\u20b9${order.amount_paise / 100}`],
+        ]
+      : []),
+    ["Razorpay payment ID", paymentId],
+    ["Razorpay order ID", orderId],
+    ...details,
+  ]
+    .map(([label, value]) => [label, oneLine(value)])
+    .filter(([, value]) => value);
 
-  const subject = `Paid but no access: ${oneLine(order.name)}`;
+  const opening = intro ?? problem;
   const text =
-    `This buyer has paid but did not get course access.\n\n` +
-    details.map(([label, value]) => `${label}: ${value}\n`).join("") +
+    `${opening}\n\n` +
+    lines.map(([label, value]) => `${label}: ${value}\n`).join("") +
     `\nWhat to do:\n` +
     steps.map((step, i) => `${i + 1}. ${step}\n`).join("");
   const html = page(
-    `<p>This buyer has paid but did not get course access.</p>` +
-    `<p>${details
+    `<p>${esc(opening)}</p>` +
+    `<p>${lines
       .map(([label, value]) =>
         value === whatsappUrl
           ? `${label}: <a href="${esc(value)}">${esc(value)}</a>`
@@ -89,5 +91,5 @@ export function accessAlertEmail(order) {
       .join("<br>")}</p>` +
     `<p>What to do:</p><ol>${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>`
   );
-  return { subject, text, html };
+  return { subject: oneLine(subject), text, html };
 }
