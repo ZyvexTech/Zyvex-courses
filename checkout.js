@@ -11,6 +11,7 @@
 
   // Same rules and wording as api/create-order.js.
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var EMAIL_BLOCKED_RE = /[,;<>"'\u2018\u2019\u201c\u201d]/;
   var PHONE_RE = /^(?:\+91|91|0)?([6-9]\d{9})$/;
   var MSG = {
     name: "Please enter your name (2 to 80 characters).",
@@ -22,6 +23,7 @@
   var NETWORK_ERROR = "Could not connect. Please check your internet and try again.";
   var RZP_LOAD_ERROR = "The payment window could not load. Please check your internet, turn off any ad blocker for this page and try again.";
   var DISMISSED = "Payment not completed. You can try again.";
+  var MAYBE_PAID = "If you have already paid, check your email for the course link. Please don't pay again.";
 
   var form = document.getElementById("checkout-form");
   if (!form) return;
@@ -36,7 +38,7 @@
     confirmEmail: document.getElementById("f-confirm")
   };
   var consent = document.getElementById("f-consent");
-  var company = document.getElementById("f-company");
+  var trap = document.getElementById("f-x7q"); // hidden spam trap: the odd name keeps browser autofill away
   var payLabel = btnLabel.textContent;
 
   // Inside the Instagram and Facebook apps, Razorpay may leave this page to take the payment.
@@ -130,7 +132,7 @@
     if (!phone) errors.phone = MSG.phone;
 
     var email = str(fields.email.value).toLowerCase();
-    if (email.length > 254 || !EMAIL_RE.test(email)) errors.email = MSG.email;
+    if (email.length > 254 || !EMAIL_RE.test(email) || EMAIL_BLOCKED_RE.test(email)) errors.email = MSG.email;
     else if (email !== str(fields.confirmEmail.value).toLowerCase()) errors.confirmEmail = MSG.confirmEmail;
 
     if (Object.keys(errors).length) return { errors: errors };
@@ -232,7 +234,10 @@
 
     var saved = readPayment();
     if (payment === "success") {
-      if (!saved || !saved.orderId || saved.orderId !== orderId) return;
+      if (!saved || !saved.orderId || saved.orderId !== orderId) {
+        showFormMessage(MAYBE_PAID); // no Purchase event: this tab cannot tell which order was paid
+        return;
+      }
       clearPayment();
       showSuccess(saved.email);
       track("purchase", saved);
@@ -246,7 +251,11 @@
       fields.confirmEmail.value = str(saved.email);
       consent.checked = saved.consent === true;
     }
-    formErr.textContent = DISMISSED;
+    showFormMessage(DISMISSED);
+  }
+
+  function showFormMessage(message) {
+    formErr.textContent = message;
     formErr.scrollIntoView({ block: "center" }); // it is below the order summary on phones
   }
 
@@ -286,7 +295,7 @@
   }
 
   async function createOrder(details) {
-    var body = Object.assign({}, details, { confirmEmail: str(fields.confirmEmail.value), company: company.value }, readTracking());
+    var body = Object.assign({}, details, { confirmEmail: str(fields.confirmEmail.value), x7q: trap.value }, readTracking());
     var res;
     try {
       res = await fetch("/api/create-order", {

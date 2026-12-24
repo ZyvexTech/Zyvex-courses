@@ -107,8 +107,8 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Invalid request." });
   }
 
-  // Honeypot: real visitors never fill this hidden field.
-  if (str(body.company)) {
+  // Honeypot: real visitors never fill this hidden field. Its odd name keeps browser autofill away.
+  if (str(body.x7q)) {
     return res.status(200).json({ ok: true });
   }
 

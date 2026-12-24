@@ -7,6 +7,18 @@ document.querySelectorAll('[data-buy]').forEach(a => {
   if ('final' in a.dataset) a.addEventListener('click', e => { e.preventDefault(); document.querySelector('.msg').hidden = false; });
 });
 
+// video cover images load only when the visitor scrolls near them
+const whenNear = (els, run, options) => {
+  const o = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { o.unobserve(e.target); run(e.target); }
+  }), options);
+  els.forEach(el => o.observe(el));
+};
+const showCover = v => { v.poster = v.dataset.poster; };
+const coverMargin = {rootMargin: '600px 0px'};
+whenNear(document.querySelectorAll('.rail'), r => whenNear(r.querySelectorAll('[data-poster]'), showCover, {root: r, rootMargin: '0px 300px'}), coverMargin);
+whenNear([...document.querySelectorAll('[data-poster]')].filter(v => !v.closest('.rail')), showCover, coverMargin);
+
 // videos play only while they are on screen
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const io = new IntersectionObserver(es => es.forEach(({target: v, isIntersecting}) => {

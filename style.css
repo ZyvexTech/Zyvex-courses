@@ -1,10 +1,10 @@
 
 @font-face{font-family:"Inter V";src:url(fonts/inter-latin-opsz-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Inter V";src:url(fonts/inter-latin-opsz-italic.woff2) format("woff2");font-weight:100 900;font-style:italic;font-display:swap}
-@font-face{font-family:"Inter V";src:url(fonts/inter-latin-ext-opsz-normal.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+20A0-20AB,U+20AD-20C0}
+@font-face{font-family:"Inter V";src:url(fonts/inter-rupee-opsz-normal.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+20B9}
 @font-face{font-family:"Mona V";src:url(fonts/mona-sans-latin-wdth-normal.woff2) format("woff2");font-weight:200 900;font-stretch:75% 125%;font-display:swap}
 @font-face{font-family:"Mona V";src:url(fonts/mona-sans-latin-wdth-italic.woff2) format("woff2");font-weight:200 900;font-stretch:75% 125%;font-style:italic;font-display:swap}
-@font-face{font-family:"Mona V";src:url(fonts/mona-sans-latin-ext-wdth-normal.woff2) format("woff2");font-weight:200 900;font-stretch:75% 125%;font-display:swap;unicode-range:U+20A0-20AB,U+20AD-20C0}
+@font-face{font-family:"Mona V";src:url(fonts/mona-sans-rupee-wdth-normal.woff2) format("woff2");font-weight:200 900;font-stretch:75% 125%;font-display:swap;unicode-range:U+20B9}
 :root{--ac:#00F9FB;--at:#007a73;--gr:#08806a;--ink:#0b1414;--mu:#3f5754;--line:rgba(2,68,55,.15);--card:#F3F8F8;--dk:#024437}
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth;scroll-padding-top:80px;background:#fff}
