@@ -31,20 +31,23 @@ export async function sendModeAlert(order, paymentId = order.razorpay_payment_id
 }
 
 // Reports the sale to Meta once per order. Never throws: a Meta or database problem here
-// must not affect the payment, course access or the webhook's response.
-async function reportPurchase(payment, log, justPaid) {
+// must not affect the payment, course access or the webhook's response. Returns true when it was sent now.
+// Also used by the cron, for orders whose first try failed.
+export async function reportPurchase(payment, log, justPaid) {
   try {
     // Read the row again: the other paid event may have sent the Purchase in the meantime.
     const row = await findOrder(payment.order_id);
-    if (!row || row.status === "refunded" || row.meta_purchase_sent_at) return;
+    if (!row || row.status === "refunded" || row.meta_purchase_sent_at) return false;
     // Column missing (migration 003 not run yet): only the event that marked the order paid sends.
-    if (row.meta_purchase_sent_at === undefined && !justPaid) return;
+    if (row.meta_purchase_sent_at === undefined && !justPaid) return false;
 
     const result = await sendPurchase(row, payment);
-    if (!result.sent) return;
+    if (!result.sent) return false;
     await updateRow(row.id, { meta_purchase_sent_at: new Date().toISOString() }, "meta_purchase_sent_at");
+    return true;
   } catch (err) {
     console.error("payments: could not finish the Meta Purchase", { ...log, error: safeText(err?.message) });
+    return false;
   }
 }
 

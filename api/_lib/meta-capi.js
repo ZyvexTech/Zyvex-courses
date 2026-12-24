@@ -2,6 +2,7 @@
 // The browser Pixel (track.js) sends the same Purchase with the same event ID, so Meta counts it once.
 // Never send or log the buyer's plain email, phone or name, and never log the token.
 import crypto from "node:crypto";
+import { chooseFbc } from "./fbc.js";
 import { modeMatches } from "./mode.js";
 
 const PIXEL_ID = "1486554342897347";
@@ -40,7 +41,8 @@ function buildEvent(order, payment) {
       em: hashedEmail(order.email),
       ph: hashedPhone(order.phone),
       fbp: order.fbp,
-      fbc: order.fbc,
+      // Orders saved before fbc was built at checkout can have only fbclid.
+      fbc: order.fbc || chooseFbc({ fbclid: order.fbclid, seenAt: Date.parse(order.created_at) }),
       client_ip_address: order.ip,
       client_user_agent: order.user_agent,
     }),

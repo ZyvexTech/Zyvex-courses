@@ -1,6 +1,7 @@
 import { getSupabase } from "./_lib/supabase.js";
 import { createRazorpayOrder } from "./_lib/razorpay.js";
 import { isMissingColumn, serverMode } from "./_lib/mode.js";
+import { chooseFbc } from "./_lib/fbc.js";
 import { dbCode, safeText } from "./_lib/log.js";
 
 const REQUIRED_ENV = [
@@ -136,6 +137,7 @@ export default async function handler(req, res) {
       ip: getIp(req),
     };
     for (const field of TRACKING_FIELDS) row[field] = optional(body[field]);
+    row.fbc = chooseFbc({ fbclid: row.fbclid, cookie: row.fbc, seenAt: body.fbclidAt });
 
     const insert = () => supabase.from("orders").insert(row).select("id").single();
     let { data: inserted, error: insertError } = await insert();

@@ -94,6 +94,7 @@
       var saved = JSON.parse(localStorage.getItem("zx_track") || "null");
       if (saved && saved.values && Date.now() - saved.savedAt < TRACK_MAX_AGE) {
         TRACK_KEYS.forEach(function (k) { if (typeof saved.values[k] === "string") out[k] = saved.values[k]; });
+        if (out.fbclid) out.fbclidAt = saved.fbclidAt || saved.savedAt; // the server builds fbc with it when there is no _fbc cookie
       }
     } catch (e) { /* storage blocked or bad data: ignore */ }
     var fbp = readCookie("_fbp"), fbc = readCookie("_fbc");

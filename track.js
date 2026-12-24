@@ -9,8 +9,18 @@
     if (value) { values[key] = value.slice(0, 500); found = true; }
   });
   if (!found) return;
+  // Meta needs the time of the first visit with this fbclid, so a repeat visit keeps the earlier time.
+  function firstSeen(fbclid, now) {
+    try {
+      var old = JSON.parse(localStorage.getItem("zx_track") || "null");
+      if (old && old.values && old.values.fbclid === fbclid) return old.fbclidAt || old.savedAt || now;
+    } catch (e) { /* storage blocked or bad data: ignore */ }
+    return now;
+  }
   try {
-    localStorage.setItem("zx_track", JSON.stringify({ savedAt: Date.now(), values: values }));
+    var record = { savedAt: Date.now(), values: values };
+    if (values.fbclid) record.fbclidAt = firstSeen(values.fbclid, record.savedAt);
+    localStorage.setItem("zx_track", JSON.stringify(record));
   } catch (e) { /* storage blocked: ignore */ }
 })();
 

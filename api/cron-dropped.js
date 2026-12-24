@@ -1,11 +1,12 @@
 // Vercel Cron: checkouts that never finished. Asks Razorpay first: a paid one is processed like in the webhook,
 // an unpaid one is marked 'dropped' and gets a reminder.
 // Then retries course access and access emails for paid orders that did not get them.
+// Last, retries the Meta Purchase for live orders that Meta did not accept the first time.
 // Web-standard handler (named GET export), the same style as api/razorpay-webhook.js.
 import { getSupabase } from "./_lib/supabase.js";
 import { sendDroppedReminder } from "./_lib/reminders.js";
 import { EMAIL_PENDING, grantAccess, isSetupAccessError, isTemporaryAccessError, sendAccessAlert } from "./_lib/access.js";
-import { processPaid, processRefund, sendModeAlert } from "./_lib/payments.js";
+import { processPaid, processRefund, reportPurchase, sendModeAlert } from "./_lib/payments.js";
 import { fetchOrderPayments } from "./_lib/razorpay.js";
 import { filterByMode, hasModeColumn, serverMode } from "./_lib/mode.js";
 import { isAuthorized } from "./_lib/cron-auth.js";
@@ -21,9 +22,15 @@ const ACCESS_RETRY_DAYS = 3; // Google 5xx, rate limits and network errors
 const SETUP_RETRY_DAYS = 14; // Google login, missing settings and access emails: someone has to fix these first
 const MAX_ACCESS_RETRIES = 5;
 
+const META_RETRY_DAYS = 7; // Meta refuses older events
+const META_WAIT_MINUTES = 10; // leaves time for the webhook to send it
+const MAX_META_RETRIES = 5;
+const CRON_EVERY_MS = 15 * 60 * 1000; // the schedule in vercel.json
+
 // No new work starts after this, so the run ends well before Vercel stops the function. The rest waits for the next run.
 const CHECK_BUDGET_MS = 25 * 1000;
 const RETRY_BUDGET_MS = 60 * 1000;
+const META_BUDGET_MS = 20 * 1000;
 
 function reply(status, body, headers) {
   return Response.json(body, { status, headers });
@@ -130,6 +137,49 @@ async function reportOtherMode(supabase, mode) {
     return;
   }
   for (const row of data) await sendModeAlert(row);
+}
+
+// Sends the Purchase again for paid live orders that Meta did not get. The event ID is the same as the first time.
+// Runs last and never throws: a problem with Meta must not affect orders, access or the response.
+async function retryMetaPurchases(supabase, mode) {
+  if (mode !== "live") return; // test orders, or no mode column to tell them apart
+  let tried = 0;
+  let sent = 0;
+  try {
+    const { data: rows, error } = await supabase
+      .from("orders")
+      .select("id,created_at,razorpay_order_id,razorpay_payment_id")
+      .eq("mode", "live")
+      .eq("status", "paid")
+      .is("meta_purchase_sent_at", null)
+      .not("razorpay_order_id", "is", null)
+      .not("razorpay_payment_id", "is", null)
+      .gt("created_at", minutesAgo(META_RETRY_DAYS * 24 * 60))
+      .order("created_at", { ascending: true })
+      .limit(MAX_ROWS);
+    if (error) throw error;
+
+    // Each run starts further down the list, so orders that Meta keeps refusing cannot block the others.
+    const start = rows.length > MAX_META_RETRIES ? (Math.floor(Date.now() / CRON_EVERY_MS) * MAX_META_RETRIES) % rows.length : 0;
+    const batch = [...rows.slice(start), ...rows.slice(0, start)].slice(0, MAX_META_RETRIES);
+    const stopAt = Date.now() + META_BUDGET_MS;
+    for (const row of batch) {
+      if (Date.now() > stopAt) break;
+      const payments = await fetchOrderPayments(row.razorpay_order_id);
+      const payment = payments?.find((p) => p.id === row.razorpay_payment_id);
+      if (payment && payment.status !== "captured") continue; // refunded, and the webhook missed it
+      // The payment time is not stored. If Razorpay cannot give it, the order's created time is the closest.
+      const paidAt = payment?.created_at ?? Math.floor(Date.parse(row.created_at) / 1000);
+      if (paidAt * 1000 > Date.now() - META_WAIT_MINUTES * 60 * 1000) continue;
+      tried += 1;
+      const log = { event: "cron", orderId: row.razorpay_order_id, paymentId: row.razorpay_payment_id };
+      if (await reportPurchase({ order_id: row.razorpay_order_id, created_at: paidAt }, log, false)) sent += 1;
+    }
+  } catch (err) {
+    console.error("cron-dropped: Meta retry failed", { tried, sent, code: dbCode(err) });
+    return;
+  }
+  if (tried) console.log("cron-dropped: Meta Purchase retried", { tried, sent });
 }
 
 // Asks Razorpay about one unfinished order, in case the webhook missed its payment.
@@ -263,6 +313,7 @@ export async function GET(request) {
 
   await retryAccess(getSupabase(), mode);
   await reportOtherMode(getSupabase(), mode);
+  await retryMetaPurchases(getSupabase(), mode);
   return reply(200, { checked, dropped, reminded, recovered });
 }
 
