@@ -4,3 +4,8 @@
 *.sql
 *.md
 .env*
+*.csv
+*.pem
+*.key
+*.log
+.claude
