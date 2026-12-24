@@ -2,6 +2,7 @@
   "cleanUrls": true,
   "regions": ["bom1"],
   "crons": [
-    { "path": "/api/cron-dropped", "schedule": "*/15 * * * *" }
+    { "path": "/api/cron-dropped", "schedule": "*/15 * * * *" },
+    { "path": "/api/cron-backup", "schedule": "30 20 * * *" }
   ]
 }

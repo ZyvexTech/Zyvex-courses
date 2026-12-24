@@ -2,6 +2,7 @@
 // The browser Pixel (track.js) sends the same Purchase with the same event ID, so Meta counts it once.
 // Never send or log the buyer's plain email, phone or name, and never log the token.
 import crypto from "node:crypto";
+import { modeMatches } from "./mode.js";
 
 const PIXEL_ID = "1486554342897347";
 const GRAPH_API_VERSION = "v27.0";
@@ -62,6 +63,11 @@ function safeMessage(message, token) {
 // Never throws. Returns { sent: true } only when Meta accepted the event.
 export async function sendPurchase(order, payment) {
   const log = { rowId: order.id, orderId: order.razorpay_order_id };
+
+  if (!modeMatches(order)) {
+    console.error("Meta Purchase skipped: the order's mode does not match the Razorpay key", log);
+    return { sent: false };
+  }
 
   // Razorpay test payments are not real sales: they only go to Meta's Test Events tab.
   const testPayment = (process.env.RAZORPAY_KEY_ID ?? "").startsWith("rzp_test_");
