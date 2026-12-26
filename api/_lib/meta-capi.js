@@ -26,11 +26,18 @@ function hashedPhone(phone) {
   return value ? sha256(value) : null;
 }
 
+// Names: lowercase, no punctuation. Words without any letter, such as an emoji, are skipped.
+function nameWords(name) {
+  const cleaned = String(name ?? "").toLowerCase().replace(/[\p{P}\p{S}]/gu, "");
+  return cleaned.split(/\s+/).filter((word) => /\p{L}/u.test(word));
+}
+
 function withoutEmpty(fields) {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
 }
 
 function buildEvent(order, payment) {
+  const words = nameWords(order.name);
   return {
     event_name: "Purchase",
     event_id: `purchase_${order.razorpay_order_id}`, // must match track.js
@@ -40,6 +47,9 @@ function buildEvent(order, payment) {
     user_data: withoutEmpty({
       em: hashedEmail(order.email),
       ph: hashedPhone(order.phone),
+      fn: words.length ? sha256(words[0]) : null,
+      ln: words.length > 1 ? sha256(words.at(-1)) : null,
+      country: sha256("in"), // checkout only accepts Indian mobile numbers
       fbp: order.fbp,
       // Orders saved before fbc was built at checkout can have only fbclid.
       fbc: order.fbc || chooseFbc({ fbclid: order.fbclid, seenAt: Date.parse(order.created_at) }),
@@ -52,6 +62,7 @@ function buildEvent(order, payment) {
       content_name: "AI Video Editing With Claude",
       content_ids: ["ai-video-editing-claude"],
       content_type: "product",
+      order_id: order.razorpay_order_id || undefined, // undefined is left out of the JSON
     },
   };
 }

@@ -17,21 +17,34 @@
     } catch (e) { /* storage blocked or bad data: ignore */ }
     return now;
   }
+  // A visit without fbclid keeps the saved one and its time, for 90 days like Meta's own cookie.
+  function keepSavedClick(record) {
+    try {
+      var old = JSON.parse(localStorage.getItem("zx_track") || "null");
+      var clickedAt = old.fbclidAt || old.savedAt;
+      if (old.values.fbclid && record.savedAt - clickedAt < 90 * 24 * 60 * 60 * 1000) {
+        record.values.fbclid = old.values.fbclid;
+        record.fbclidAt = clickedAt;
+      }
+    } catch (e) { /* nothing saved, storage blocked or bad data: ignore */ }
+  }
   try {
     var record = { savedAt: Date.now(), values: values };
     if (values.fbclid) record.fbclidAt = firstSeen(values.fbclid, record.savedAt);
+    else keepSavedClick(record);
     localStorage.setItem("zx_track", JSON.stringify(record));
   } catch (e) { /* storage blocked: ignore */ }
 })();
 
 
-// Meta Pixel (browser side). Used on the landing page and checkout page only.
+// Meta Pixel (browser side) and Google Analytics. Used on the landing page and checkout page only.
 // Real events go out only on LIVE_HOST, or in a tab opened with ?pixeltest=1. Anywhere else they are logged.
 // Never pass the buyer's name, email or phone to anything in here.
 (function () {
   "use strict";
 
   var PIXEL_ID = "1486554342897347";
+  var GA_ID = "G-T8HQCPNM2E";
   var LIVE_HOST = "build.zyvextech.co";
   var TEST_KEY = "zx_pixeltest";
   var LANDING_VALUE = 799; // rupees
@@ -85,6 +98,30 @@
     };
   }
 
+  // Sends the same product to Google Analytics, right after the matching Pixel event.
+  function sendGoogle(name, item, logOnly, orderId) {
+    try {
+      var params = {
+        currency: item.currency,
+        value: item.value,
+        items: [{ item_id: item.content_ids[0], item_name: item.content_name, price: item.value, quantity: 1 }]
+      };
+      if (orderId) params.transaction_id = orderId;
+      if (!live || logOnly) console.log("[track] would send to Google", name, JSON.stringify(params));
+      else window.gtag("event", name, params);
+    } catch (e) { /* tracking must never break the page */ }
+  }
+
+  // The page URL for Google. Only ad tags are kept, so nothing about the buyer or the payment can be in it.
+  function googlePageUrl() {
+    var kept = new URLSearchParams();
+    new URLSearchParams(location.search).forEach(function (value, key) {
+      if (/^(?:utm_\w+|gclid|gbraid|wbraid|fbclid)$/.test(key) && value.indexOf("@") < 0) kept.append(key, value);
+    });
+    var query = kept.toString();
+    return location.origin + location.pathname + (query ? "?" + query : "");
+  }
+
   // True only the first time an event ID is seen. Memory covers browsers that block sessionStorage.
   var seen = {};
   function firstTime(eventID) {
@@ -99,7 +136,11 @@
   function sendOrderEvent(name, prefix, order, logOnly) {
     try {
       var eventID = prefix + order.orderId;
-      if (firstTime(eventID)) send(name, product(order.amount / 100), eventID, logOnly);
+      if (!firstTime(eventID)) return;
+      var item = product(order.amount / 100);
+      send(name, item, eventID, logOnly);
+      if (name === "Purchase") sendGoogle("purchase", item, logOnly, order.orderId);
+      else sendGoogle("begin_checkout", item, logOnly);
     } catch (e) { /* tracking must never break checkout */ }
   }
 
@@ -130,8 +171,24 @@
       window.fbq("set", "autoConfig", false, PIXEL_ID); // no automatic button or page events
       window.fbq("init", PIXEL_ID);
     } catch (e) { /* tracking must never break the page */ }
+
+    // Google Analytics, apart from Meta so that a problem in one cannot stop the other.
+    try {
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = function () { window.dataLayer.push(arguments); };
+      window.gtag("js", new Date());
+      window.gtag("set", "page_location", googlePageUrl());
+      window.gtag("config", GA_ID, testMode ? { debug_mode: true } : {}); // sends page_view. debug_mode: false would not turn it off
+      var tag = document.createElement("script");
+      tag.async = true;
+      tag.src = "https://www.googletagmanager.com/gtag/js?id=" + GA_ID;
+      document.head.appendChild(tag);
+    } catch (e) { /* tracking must never break the page */ }
   }
 
   send("PageView");
-  if (isLanding) send("ViewContent", product(LANDING_VALUE));
+  if (isLanding) {
+    send("ViewContent", product(LANDING_VALUE));
+    sendGoogle("view_item", product(LANDING_VALUE));
+  }
 })();
