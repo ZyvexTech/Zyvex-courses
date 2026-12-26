@@ -20,3 +20,8 @@ export function chooseFbc({ fbclid, cookie = null, seenAt }) {
   const time = seen <= now && seen > now - MAX_AGE_MS ? seen : now;
   return `fb.1.${time}.${fbclid}`;
 }
+
+// The fbclid inside an fbc value, without the suffix Meta can add after a dot. Null when there is none.
+export function fbclidFromFbc(fbc) {
+  return COOKIE_RE.exec(fbc ?? "")?.[2].split(".")[0] || null;
+}
