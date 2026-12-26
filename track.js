@@ -107,6 +107,7 @@
         items: [{ item_id: item.content_ids[0], item_name: item.content_name, price: item.value, quantity: 1 }]
       };
       if (orderId) params.transaction_id = orderId;
+      if (testMode) params.debug_mode = true; // Google only reads it on the event itself
       if (!live || logOnly) console.log("[track] would send to Google", name, JSON.stringify(params));
       else window.gtag("event", name, params);
     } catch (e) { /* tracking must never break the page */ }
@@ -176,9 +177,12 @@
     try {
       window.dataLayer = window.dataLayer || [];
       window.gtag = function () { window.dataLayer.push(arguments); };
+      // Google's script sets up GA_ID by itself as soon as it reads "js", and then ignores the options in our config.
+      // So the page address is set first, its own page_view is switched off, and ours is sent instead.
+      window.gtag("set", { page_location: googlePageUrl(), send_page_view: false });
       window.gtag("js", new Date());
-      window.gtag("set", "page_location", googlePageUrl());
-      window.gtag("config", GA_ID, testMode ? { debug_mode: true } : {}); // sends page_view. debug_mode: false would not turn it off
+      window.gtag("config", GA_ID, testMode ? { debug_mode: true } : {});
+      window.gtag("event", "page_view", testMode ? { debug_mode: true } : {}); // debug_mode: false would not turn it off
       var tag = document.createElement("script");
       tag.async = true;
       tag.src = "https://www.googletagmanager.com/gtag/js?id=" + GA_ID;
