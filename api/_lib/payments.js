@@ -4,6 +4,7 @@ import { getSupabase } from "./supabase.js";
 import { grantAccess, removeFolderAccess, sendAccessAlert } from "./access.js";
 import { alertOnce } from "./alerts.js";
 import { sendPurchase } from "./meta-capi.js";
+import { useOffer } from "./offers.js";
 import { modeMatches, orderMode, serverMode } from "./mode.js";
 import { DbError, findOrder, otherPaidOrder, updateRow } from "./orders.js";
 import { safeText } from "./log.js";
@@ -117,7 +118,7 @@ async function alertDoubleOrder(row) {
 
 // Handles one captured payment. Safe to call more than once for the same payment.
 // Throws DbError when the database fails, so the caller can try again later.
-// Returns "paid", "wrong_amount", "wrong_mode", "refunded" or "unknown_order".
+// Returns "paid", "wrong_amount", "offer_ended", "wrong_mode", "refunded" or "unknown_order".
 export async function processPaid(payment, event) {
   const orderId = payment?.order_id;
   const paymentId = payment?.id;
@@ -195,6 +196,28 @@ export async function processPaid(payment, event) {
       ],
     });
     return "wrong_amount";
+  }
+
+  // Only orders priced with a private offer. Marks the offer used, before the order is marked paid:
+  // if the next step fails, Razorpay sends the event again and the same order gets through.
+  if (row.offer_id) {
+    const problem = await useOffer(row, payment);
+    if (problem) {
+      console.error("payments: the offer cannot be used, not marking paid", { ...log, rowId: row.id, problem });
+      await alertOnce(`offer:${paymentId}`, {
+        problem:
+          problem === "used"
+            ? "A payment used a discount offer that was already used for another order. The order is not marked paid and no access was given."
+            : "A payment at the discount price was made after the offer had ended. The order is not marked paid and no access was given.",
+        subject: `Course alert: payment with an ended offer: ${row.name}`,
+        order: row,
+        orderId,
+        paymentId,
+        details: [["Paid", `${payment.amount / 100} ${payment.currency}`]],
+        steps: ["Open the payment in Razorpay.", "Refund it, or give the buyer access by hand."],
+      });
+      return "offer_ended";
+    }
   }
 
   // The status filters make this safe when payment.captured, order.paid and a refund arrive

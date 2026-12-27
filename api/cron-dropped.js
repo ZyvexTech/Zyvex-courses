@@ -195,7 +195,8 @@ async function checkWithRazorpay(row, payments) {
         const result = await processPaid(payment, "cron");
         if (outcome !== "paid") outcome = result;
       }
-      return outcome === "wrong_amount" ? "drop" : "recovered"; // the team was alerted about a wrong amount
+      // The team was alerted about a wrong amount or an ended offer.
+      return outcome === "wrong_amount" || outcome === "offer_ended" ? "drop" : "recovered";
     }
     const refunded = own.find((payment) => payment.status === "refunded" && payment.captured !== false);
     if (refunded) {

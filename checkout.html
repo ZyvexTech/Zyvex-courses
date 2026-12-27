@@ -2,6 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+// Private offer link: keeps the token for this tab and takes it out of the address before any other script can read it.
+(function () {
+  var params = new URLSearchParams(location.search);
+  if (!params.has("offer")) return;
+  window.zxOffer = params.get("offer");
+  params.delete("offer");
+  var rest = params.toString();
+  history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+  try { sessionStorage.setItem("zx_offer", window.zxOffer); } catch (e) { /* storage blocked: works until a refresh */ }
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Checkout | Zyvex Tech</title>
 <meta name="robots" content="noindex">
@@ -38,6 +50,10 @@
 .bill .tot{margin-top:8px;padding-top:14px;border-top:1px solid var(--line)}
 .bill .tot dt{color:var(--ink);font:700 17px "Inter V"}
 .bill .tot dd{font:800 40px/1 "Inter V";letter-spacing:-1.6px}
+.bill [hidden]{display:none}
+.offer-time{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--dk);color:#fff;font:600 14px/1.3 "Inter V";text-align:center}.offer-time[hidden],.offer-time:empty{display:none}
+.offer-time b{color:var(--ac);font-weight:700;font-variant-numeric:tabular-nums}
+.offer-note{margin-top:20px;padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--dk);font-size:14.5px;font-weight:600}.offer-note:empty{display:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .chips li{display:inline-flex;align-items:center;gap:7px;background:var(--dk);color:#7dfdfe;border-radius:100px;padding:7px 13px 7px 11px;font:700 13px/1.2 "Inter V";letter-spacing:-.1px}
 .chips svg{font-size:14px;color:var(--ac)}
@@ -160,6 +176,7 @@
           </div>
           <label class="chk"><input id="f-consent" name="whatsappConsent" type="checkbox">Send me reminders and offers on WhatsApp</label>
           <div class="hp" aria-hidden="true"><label for="f-x7q">x7q</label><input id="f-x7q" name="x7q" type="text" tabindex="-1" autocomplete="off"></div>
+          <p class="offer-note" id="offer-note" role="status"></p>
           <p class="form-err" id="form-err" role="alert"></p>
           <button class="btn wide co-pay" id="pay-btn" type="submit"><img src="img/logo-icon-small.png" alt="" width="18" height="20"><span id="pay-label">PAY ₹799</span></button>
           <p class="fine">Secure payment by Razorpay. By paying, you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/refund" target="_blank" rel="noopener">Refund Policy</a>.</p>
@@ -180,8 +197,11 @@
           <dl class="bill">
             <div><dt>Regular price</dt><dd><s>₹1,499</s></dd></div>
             <div class="off"><dt>Launch discount</dt><dd>-₹700</dd></div>
-            <div class="tot"><dt>Total</dt><dd>₹799</dd></div>
+            <div class="off" id="offer-row" hidden><dt>SETUP200 applied</dt><dd>-₹200</dd></div>
+            <div class="tot"><dt>Total</dt><dd id="total">₹799</dd></div>
           </dl>
+          <p class="offer-time" id="offer-time" role="timer" hidden>Offer ends in <b id="offer-left"></b></p>
+          <p class="offer-time" id="offer-ended" role="status"></p>
           <ul class="chips" aria-label="Good to know">
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19.500 7"/></svg>One-time payment</li>
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19.500 7"/></svg>Instant access after payment</li>
