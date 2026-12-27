@@ -58,6 +58,10 @@
   // submits the form by itself and puts the buyer's details in the URL, so nothing may be sent then.
   var PERSONAL = /[?&](?:name|email|confirmEmail|phone)=/i;
   if (PERSONAL.test(location.search) || PERSONAL.test(document.referrer)) return;
+  // A private offer token must never reach Meta or Google. checkout.html takes it out of the address first.
+  // If that failed, nothing is sent.
+  var OFFER_LINK = /\/checkout(?:\.html)?\/?\?(?:[^#]*&)?offer=/i;
+  if (OFFER_LINK.test(location.href) || OFFER_LINK.test(document.referrer)) return;
 
   function store(key, value) {
     try {

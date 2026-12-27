@@ -3,6 +3,9 @@ import { createRazorpayOrder } from "./_lib/razorpay.js";
 import { isMissingColumn, serverMode } from "./_lib/mode.js";
 import { chooseFbc, fbclidFromFbc } from "./_lib/fbc.js";
 import { dbCode, safeText } from "./_lib/log.js";
+import { checkOffer } from "./_lib/offers.js";
+import { normalizePhone } from "./_lib/phone.js";
+import { getPrice } from "./_lib/price.js";
 
 const REQUIRED_ENV = [
   "SUPABASE_URL",
@@ -24,9 +27,10 @@ const TRACKING_FIELDS = [
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const EMAIL_BLOCKED_RE = /[,;<>"'\u2018\u2019\u201c\u201d]/;
-const PHONE_RE = /^(?:\+91|91|0)?([6-9]\d{9})$/;
 
 const GENERIC_ERROR = "Something went wrong. Please try again.";
+const OFFER_ENDED = "This offer has ended. The price is now ₹799."; // same wording as checkout.js
+const OFFER_WRONG_PHONE = "This offer works only with the WhatsApp number that received it.";
 
 function str(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -36,12 +40,6 @@ function str(value) {
 function optional(value, max = 500) {
   const v = str(value);
   return v ? v.slice(0, max) : null;
-}
-
-function normalizePhone(raw) {
-  const compact = str(raw).replace(/[\s-]/g, "");
-  const match = compact.match(PHONE_RE);
-  return match ? `+91${match[1]}` : null;
 }
 
 function readBody(req) {
@@ -55,11 +53,6 @@ function readBody(req) {
     }
   }
   return typeof body === "object" ? body : null;
-}
-
-function getPrice() {
-  const price = Number.parseInt(process.env.COURSE_PRICE_PAISE ?? "", 10);
-  return Number.isInteger(price) && price > 0 ? price : 79900;
 }
 
 function getIp(req) {
@@ -118,11 +111,23 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: checked.error, field: checked.field });
   }
   const { name, email, phone } = checked.value;
-  const amount = getPrice();
+  let amount = getPrice(); // never a price from the browser
   const currency = "INR";
 
   try {
     const supabase = getSupabase();
+
+    // Only with an offer link. A refused offer stops here: the page shows the normal price before anyone pays it.
+    let offerId;
+    if (body.offer) {
+      const found = await checkOffer(body.offer, { email });
+      if (!found) return res.status(409).json({ error: OFFER_ENDED, offerEnded: true });
+      if (normalizePhone(found.offer.phone) !== phone) {
+        return res.status(400).json({ error: OFFER_WRONG_PHONE, field: "phone" });
+      }
+      offerId = found.offer.id;
+      amount = found.price;
+    }
 
     const row = {
       name,
@@ -136,6 +141,7 @@ export default async function handler(req, res) {
       user_agent: optional(req.headers["user-agent"]),
       ip: getIp(req),
     };
+    if (offerId) row.offer_id = offerId;
     for (const field of TRACKING_FIELDS) row[field] = optional(body[field]);
     row.fbc = chooseFbc({ fbclid: row.fbclid, cookie: row.fbc, seenAt: body.fbclidAt });
     row.fbclid ??= fbclidFromFbc(row.fbc); // the _fbc cookie can exist when the browser has no saved fbclid

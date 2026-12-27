@@ -23,6 +23,7 @@
   var NETWORK_ERROR = "Could not connect. Please check your internet and try again.";
   var RZP_LOAD_ERROR = "The payment window could not load. Please check your internet, turn off any ad blocker for this page and try again.";
   var DISMISSED = "Payment not completed. You can try again.";
+  var OFFER_ENDED = "This offer has ended. The price is now ₹799."; // same wording as api/create-order.js
   var MAYBE_PAID = "If you have already paid, check your email for the course link. Please don't pay again.";
 
   var form = document.getElementById("checkout-form");
@@ -40,6 +41,7 @@
   var consent = document.getElementById("f-consent");
   var trap = document.getElementById("f-x7q"); // hidden spam trap: the odd name keeps browser autofill away
   var payLabel = btnLabel.textContent;
+  var normalPayLabel = payLabel;
 
   // Inside the Instagram and Facebook apps, Razorpay may leave this page to take the payment.
   // It then returns through /api/payment-return.
@@ -68,6 +70,123 @@
     return rzpPromise;
   }
   loadRazorpay().catch(function () { /* shown again on submit if still failing */ });
+
+  // ---------- private offer (/checkout?offer=...) ----------
+  // The server decides the price and the end time. This part only shows them.
+  var OFFER_KEY = "zx_offer"; // written by the small script in checkout.html
+  var OFFER_EXTRA_MS = 10 * 60 * 1000; // time to finish in a Razorpay window that was opened before the offer ended
+  var offerRow = document.getElementById("offer-row");
+  var offerTime = document.getElementById("offer-time");
+  var offerLeft = document.getElementById("offer-left");
+  var offerNote = document.getElementById("offer-note");
+  var total = document.getElementById("total");
+  var normalTotal = total.textContent;
+  var offerToken = readOfferToken(); // "" without an offer link, and once the offer has ended
+  var offer = null; // { endsAt, timer } while the server says the offer is valid
+  var offerCheck = null;
+
+  function readOfferToken() {
+    var token = window.zxOffer;
+    delete window.zxOffer;
+    if (token) return token;
+    try { return sessionStorage.getItem(OFFER_KEY) || ""; } catch (e) { return ""; }
+  }
+
+  function setPayLabel(text) {
+    payLabel = text;
+    if (!busy) btnLabel.textContent = text;
+  }
+
+  function showOfferPrice(paise) {
+    var price = "₹" + paise / 100;
+    offerRow.hidden = false;
+    total.textContent = price;
+    setPayLabel("PAY " + price);
+  }
+
+  function forgetOffer() {
+    if (offer) clearInterval(offer.timer);
+    offer = null;
+    offerToken = "";
+    offerTime.hidden = true;
+    try { sessionStorage.removeItem(OFFER_KEY); } catch (e) { /* storage blocked: ignore */ }
+  }
+
+  function endOffer() {
+    forgetOffer();
+    offerRow.hidden = true;
+    total.textContent = normalTotal;
+    setPayLabel(normalPayLabel);
+    offerNote.textContent = OFFER_ENDED;
+  }
+
+  function tickOffer() {
+    if (!offer) return;
+    var left = Math.ceil((offer.endsAt - Date.now()) / 1000);
+    if (left <= 0) { endOffer(); return; }
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    offerLeft.textContent = Math.floor(left / 3600) + ":" + two(Math.floor(left / 60) % 60) + ":" + two(left % 60);
+  }
+
+  // Asks the server about the offer. Afterwards offer is set (valid) or offerToken is empty (ended).
+  // When the server could not be reached, neither has changed and the next submit asks again.
+  async function askOffer() {
+    try {
+      var res = await fetch("/api/check-offer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: offerToken })
+      });
+      if (!res.ok) return;
+      var data = await res.json();
+      if (data.valid !== true) { endOffer(); return; }
+      // The server's clock, so a phone with the wrong time still shows the right countdown.
+      var serverNow = Date.parse(res.headers.get("date"));
+      var skew = serverNow ? serverNow - Date.now() : 0;
+      offer = { endsAt: Date.parse(data.expiresAt) - skew, timer: setInterval(tickOffer, 1000) };
+      showOfferPrice(data.price);
+      offerTime.hidden = false;
+      tickOffer();
+    } catch (e) { /* no connection */ }
+  }
+
+  function checkOffer() {
+    if (!offerCheck) offerCheck = askOffer().then(function () { offerCheck = null; });
+    return offerCheck;
+  }
+
+  // After paying with an offer the summary keeps the price that was paid, without the countdown.
+  function showPaidOffer(data) {
+    if (!data.offerEndsAt) return;
+    forgetOffer();
+    showOfferPrice(data.amount);
+  }
+
+  // After Razorpay says an offer payment worked, the server decides whether the offer still counted.
+  // Success is shown only when the server says so.
+  async function confirmOffer(data, response) {
+    var result = "";
+    var stop = new AbortController();
+    var timer = setTimeout(function () { stop.abort(); }, 15000);
+    try {
+      var res = await fetch("/api/payment-return", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: new URLSearchParams({
+          razorpay_order_id: response.razorpay_order_id,
+          razorpay_payment_id: response.razorpay_payment_id,
+          razorpay_signature: response.razorpay_signature
+        }),
+        signal: stop.signal
+      });
+      result = (await res.json()).result;
+    } catch (e) { /* no answer: not confirmed */ }
+    clearTimeout(timer);
+    showPaidOffer(data);
+    if (result !== "success") { showNotConfirmed(); return; }
+    showSuccess(data.email);
+    track("purchase", data);
+  }
 
   // ---------- helpers ----------
   function str(v) { return typeof v === "string" ? v.trim() : ""; }
@@ -156,6 +275,38 @@
     return node;
   }
 
+  // Paid, but the server refused the payment or could not check it. Never says that access was sent.
+  function showNotConfirmed() {
+    var wrap = el("div");
+    wrap.className = "done";
+    wrap.setAttribute("role", "status");
+    var h = el("h2", "Payment received");
+    h.tabIndex = -1;
+    var p = el("p", "We could not confirm it automatically. Please don't pay again. WhatsApp us at ");
+    p.appendChild(supportLink());
+    p.appendChild(document.createTextNode(" and we will check it."));
+    wrap.appendChild(h);
+    wrap.appendChild(p);
+    showResult(wrap, h);
+  }
+
+  function supportLink() {
+    var a = el("a", SUPPORT_WA_TEXT);
+    a.href = SUPPORT_WA_URL;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  }
+
+  // Replaces the form, so nobody pays again by accident.
+  function showResult(wrap, h) {
+    area.replaceChildren(wrap);
+    h.focus();
+    var card = area.closest(".co-card");
+    // html has scroll-padding-top, so this lands below the sticky bar.
+    if (card && card.getBoundingClientRect().top < 80) card.scrollIntoView({ block: "start" });
+  }
+
   function showSuccess(email) {
     var wrap = el("div");
     wrap.className = "done";
@@ -175,11 +326,7 @@
 
     var p2 = el("p");
     p2.appendChild(document.createTextNode("Wrong email or no link within 1 hour? WhatsApp us at "));
-    var a = el("a", SUPPORT_WA_TEXT);
-    a.href = SUPPORT_WA_URL;
-    a.target = "_blank";
-    a.rel = "noopener";
-    p2.appendChild(a);
+    p2.appendChild(supportLink());
     p2.appendChild(document.createTextNode("."));
 
     wrap.appendChild(icon);
@@ -187,11 +334,7 @@
     wrap.appendChild(p1);
     wrap.appendChild(p2);
 
-    area.replaceChildren(wrap);
-    h.focus();
-    var card = area.closest(".co-card");
-    // html has scroll-padding-top, so this lands below the sticky bar.
-    if (card && card.getBoundingClientRect().top < 80) card.scrollIntoView({ block: "start" });
+    showResult(wrap, h);
   }
 
   // Sends one Meta Pixel event through track.js. Only the order ID, amount and key ID are passed,
@@ -207,7 +350,8 @@
     try {
       sessionStorage.setItem(SAVED_KEY, JSON.stringify({
         orderId: data.orderId, amount: data.amount, keyId: data.keyId,
-        name: data.name, email: data.email, phone: data.phone, consent: consent.checked
+        name: data.name, email: data.email, phone: data.phone, consent: consent.checked,
+        offerEndsAt: data.offerEndsAt // only with a private offer
       }));
     } catch (e) { /* storage blocked: ignore */ }
   }
@@ -220,26 +364,37 @@
     try { sessionStorage.removeItem(SAVED_KEY); } catch (e) { /* storage blocked: ignore */ }
   }
 
-  // Handles /checkout?payment=success&order=... and /checkout?payment=failed from /api/payment-return.
+  // Handles /checkout?payment=success&order=..., ?payment=failed and ?payment=check from /api/payment-return.
+  // check: the buyer paid, but the payment does not fit the order.
   // The link alone proves nothing: success is shown only for the order this tab saved.
   function handleReturn() {
     var params = new URLSearchParams(location.search);
     var payment = params.get("payment");
     var orderId = params.get("order");
-    if (payment !== "success" && payment !== "failed") return;
+    var sure = params.get("sure") !== "0";
+    if (payment !== "success" && payment !== "failed" && payment !== "check") return;
 
     params.delete("payment");
     params.delete("order");
+    params.delete("sure");
     var rest = params.toString();
     history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
 
     var saved = readPayment();
+    if (payment === "check") {
+      clearPayment();
+      if (saved) showPaidOffer(saved);
+      showNotConfirmed();
+      return;
+    }
     if (payment === "success") {
       if (!saved || !saved.orderId || saved.orderId !== orderId) {
         showFormMessage(MAYBE_PAID); // no Purchase event: this tab cannot tell which order was paid
         return;
       }
       clearPayment();
+      showPaidOffer(saved);
+      if (saved.offerEndsAt && !sure) { showNotConfirmed(); return; }
       showSuccess(saved.email);
       track("purchase", saved);
       return;
@@ -272,19 +427,23 @@
       image: "https://build.zyvextech.co/img/logo-icon.png",
       prefill: { name: data.name, email: data.email, contact: data.phone },
       theme: { color: "#024437" },
-      handler: function () {
+      handler: function (response) {
         lastOrder = null;
         if (IN_APP) clearPayment();
+        if (data.offerEndsAt) { data.paid = true; confirmOffer(data, response); return; }
         showSuccess(data.email);
         track("purchase", data);
       },
       modal: {
         ondismiss: function () {
+          if (data.paid) return; // the server is confirming the payment
           setBusy(false);
           formErr.textContent = DISMISSED;
         }
       }
     };
+    // With an offer, the Razorpay window closes a little after the offer ends.
+    if (data.offerEndsAt) options.timeout = Math.ceil((data.offerEndsAt + OFFER_EXTRA_MS - Date.now()) / 1000);
     if (IN_APP) {
       options.callback_url = location.origin + "/api/payment-return";
       options.redirect = true;
@@ -297,6 +456,8 @@
 
   async function createOrder(details) {
     var body = Object.assign({}, details, { confirmEmail: str(fields.confirmEmail.value), x7q: trap.value }, readTracking());
+    var offerEndsAt = offer ? offer.endsAt : 0;
+    if (offer) body.offer = offerToken;
     var res;
     try {
       res = await fetch("/api/create-order", {
@@ -309,7 +470,11 @@
     }
     var data = null;
     try { data = await res.json(); } catch (e) { /* not JSON */ }
-    if (res.ok && data && data.orderId) return { data: data };
+    if (res.ok && data && data.orderId) {
+      if (offerEndsAt) data.offerEndsAt = offerEndsAt;
+      return { data: data };
+    }
+    if (data && data.offerEnded === true) return { offerEnded: true };
     if (res.status === 400 && data && data.field && fields[data.field]) {
       return { fieldError: { field: data.field, message: data.error || GENERIC_ERROR } };
     }
@@ -324,9 +489,19 @@
     var checked = validate();
     if (checked.errors) { showErrors(checked.errors); return; }
     var details = checked.value;
-    var key = JSON.stringify(details);
 
     setBusy(true);
+
+    // Wait for the answer about the offer, so the price on the page is always the price that is charged.
+    if (offerToken && !offer) {
+      await checkOffer();
+      if (!offer) {
+        setBusy(false);
+        if (offerToken) formErr.textContent = NETWORK_ERROR; // otherwise the page now says that the offer has ended
+        return;
+      }
+    }
+    var withOffer = Boolean(offer);
 
     try {
       await loadRazorpay();
@@ -336,6 +511,10 @@
       return;
     }
 
+    tickOffer();
+    if (withOffer && !offer) { setBusy(false); return; } // it ended just now, and the page says so
+
+    var key = JSON.stringify([details, withOffer]); // an order made with an offer is not reused after it ends
     var data;
     if (lastOrder && lastOrder.key === key) {
       data = lastOrder.data; // same details: reuse the same order
@@ -345,6 +524,11 @@
         setBusy(false);
         var fe = {}; fe[result.fieldError.field] = result.fieldError.message;
         showErrors(fe);
+        return;
+      }
+      if (result.offerEnded) {
+        endOffer();
+        setBusy(false);
         return;
       }
       if (result.error) {
@@ -381,4 +565,5 @@
   }
 
   try { handleReturn(); } catch (e) { /* the form still works */ }
+  if (offerToken) checkOffer(); // after handleReturn: a finished payment has already cleared it
 })();
