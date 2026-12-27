@@ -78,7 +78,8 @@
   var offerRow = document.getElementById("offer-row");
   var offerTime = document.getElementById("offer-time");
   var offerLeft = document.getElementById("offer-left");
-  var offerNote = document.getElementById("offer-note");
+  var offerEnded = document.getElementById("offer-ended"); // in the price card, in the place of the countdown
+  var offerNote = document.getElementById("offer-note"); // near the Pay button, only after tapping Pay
   var total = document.getElementById("total");
   var normalTotal = total.textContent;
   var offerToken = readOfferToken(); // "" without an offer link, and once the offer has ended
@@ -88,7 +89,7 @@
   function readOfferToken() {
     var token = window.zxOffer;
     delete window.zxOffer;
-    if (token) return token;
+    if (typeof token === "string") return token || "none"; // an empty offer= is an invalid link too
     try { return sessionStorage.getItem(OFFER_KEY) || ""; } catch (e) { return ""; }
   }
 
@@ -117,6 +118,12 @@
     offerRow.hidden = true;
     total.textContent = normalTotal;
     setPayLabel(normalPayLabel);
+    offerEnded.textContent = OFFER_ENDED;
+  }
+
+  // The buyer tapped Pay, but the offer had ended: nothing was charged, so say why next to the button too.
+  function stopEndedOffer() {
+    setBusy(false);
     offerNote.textContent = OFFER_ENDED;
   }
 
@@ -159,6 +166,7 @@
   function showPaidOffer(data) {
     if (!data.offerEndsAt) return;
     forgetOffer();
+    offerEnded.textContent = ""; // it can have ended while Razorpay was open
     showOfferPrice(data.amount);
   }
 
@@ -234,6 +242,7 @@
   function clearErrors() {
     Object.keys(fields).forEach(function (f) { setFieldError(f, ""); });
     formErr.textContent = "";
+    offerNote.textContent = "";
   }
 
   function setBusy(on) {
@@ -496,8 +505,9 @@
     if (offerToken && !offer) {
       await checkOffer();
       if (!offer) {
+        if (!offerToken) { stopEndedOffer(); return; }
         setBusy(false);
-        if (offerToken) formErr.textContent = NETWORK_ERROR; // otherwise the page now says that the offer has ended
+        formErr.textContent = NETWORK_ERROR;
         return;
       }
     }
@@ -512,7 +522,7 @@
     }
 
     tickOffer();
-    if (withOffer && !offer) { setBusy(false); return; } // it ended just now, and the page says so
+    if (withOffer && !offer) { stopEndedOffer(); return; } // it ended just now
 
     var key = JSON.stringify([details, withOffer]); // an order made with an offer is not reused after it ends
     var data;
@@ -528,7 +538,7 @@
       }
       if (result.offerEnded) {
         endOffer();
-        setBusy(false);
+        stopEndedOffer();
         return;
       }
       if (result.error) {
