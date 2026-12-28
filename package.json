@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
+    "@vercel/functions": "^2.2.13",
     "googleapis": "^191.0.0",
     "razorpay": "^2.9.8"
   }

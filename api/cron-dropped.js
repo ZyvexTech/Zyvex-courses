@@ -1,12 +1,13 @@
 // Vercel Cron: checkouts that never finished. Asks Razorpay first: a paid one is processed like in the webhook,
-// an unpaid one is marked 'dropped' and gets a reminder.
+// an unpaid one is marked 'dropped'.
 // Then retries course access and access emails for paid orders that did not get them.
-// Last, retries the Meta Purchase for live orders that Meta did not accept the first time.
+// Then retries the Meta Purchase for live orders that Meta did not accept the first time.
+// Last, sends the WhatsApp reminders and offers.
 // Web-standard handler (named GET export), the same style as api/razorpay-webhook.js.
 import { getSupabase } from "./_lib/supabase.js";
-import { sendDroppedReminder } from "./_lib/reminders.js";
 import { EMAIL_PENDING, grantAccess, isSetupAccessError, isTemporaryAccessError, sendAccessAlert } from "./_lib/access.js";
-import { processPaid, processRefund, reportPurchase, sendModeAlert } from "./_lib/payments.js";
+import { processPaid, processRefund, reportPurchase, sendCourseLinkLater, sendModeAlert } from "./_lib/payments.js";
+import { sendCheckoutMessages } from "./_lib/whatsapp-orders.js";
 import { fetchOrderPayments } from "./_lib/razorpay.js";
 import { filterByMode, hasModeColumn, serverMode } from "./_lib/mode.js";
 import { isAuthorized } from "./_lib/cron-auth.js";
@@ -31,6 +32,7 @@ const CRON_EVERY_MS = 15 * 60 * 1000; // the schedule in vercel.json
 const CHECK_BUDGET_MS = 25 * 1000;
 const RETRY_BUDGET_MS = 60 * 1000;
 const META_BUDGET_MS = 20 * 1000;
+const WHATSAPP_BUDGET_MS = 40 * 1000;
 
 function reply(status, body, headers) {
   return Response.json(body, { status, headers });
@@ -92,6 +94,7 @@ async function retryAccess(supabase, mode) {
       tried += 1;
       try {
         const result = await grantAccess(row); // clears access_error when everything succeeds
+        sendCourseLinkLater(row, result);
         if (result.granted) {
           granted += 1;
           if (!row.access_granted_at) {
@@ -248,7 +251,6 @@ export async function GET(request) {
 
   let checked = 0;
   let dropped = 0;
-  let reminded = 0;
   let recovered = 0;
   let mode;
 
@@ -267,7 +269,6 @@ export async function GET(request) {
     checked = candidates.length;
 
     // Only rows still 'started' change, so a row paid in the meantime is never touched.
-    const changed = [];
     const sorted = await sortCandidates(candidates);
     const ids = sorted.ids;
     recovered = sorted.recovered;
@@ -277,29 +278,9 @@ export async function GET(request) {
         .update({ status: "dropped" })
         .in("id", ids.slice(i, i + UPDATE_BATCH))
         .eq("status", "started")
-        .select("*");
+        .select("id");
       if (error) throw error;
-      changed.push(...data);
-    }
-    dropped = changed.length;
-
-    for (const row of changed) {
-      if (row.whatsapp_consent !== true || row.reminder_sent_at) continue;
-      try {
-        const result = await sendDroppedReminder(row);
-        if (result?.sent === true) {
-          const { error } = await supabase
-            .from("orders")
-            .update({ reminder_sent_at: new Date().toISOString() })
-            .eq("id", row.id);
-          if (error) {
-            console.error("cron-dropped: could not save reminder_sent_at", { rowId: row.id, code: dbCode(error) });
-          }
-          reminded += 1;
-        }
-      } catch (err) {
-        console.error("cron-dropped: reminder failed", { rowId: row.id, error: safeText(err?.message ?? err) });
-      }
+      dropped += data.length;
     }
   } catch (err) {
     console.error("cron-dropped: database error", {
@@ -310,12 +291,15 @@ export async function GET(request) {
     return reply(500, { error: "Temporary error." });
   }
 
-  console.log("cron-dropped: done", { checked, dropped, reminded, recovered });
+  console.log("cron-dropped: done", { checked, dropped, recovered });
 
   await retryAccess(getSupabase(), mode);
   await reportOtherMode(getSupabase(), mode);
   await retryMetaPurchases(getSupabase(), mode);
-  return reply(200, { checked, dropped, reminded, recovered });
+
+  const { checkout_reminder: reminded, offer_200_off: offered } = await sendCheckoutMessages(Date.now() + WHATSAPP_BUDGET_MS);
+  if (reminded || offered) console.log("cron-dropped: WhatsApp messages sent", { reminded, offered });
+  return reply(200, { checked, dropped, reminded, offered, recovered });
 }
 
 export const POST = methodNotAllowed;

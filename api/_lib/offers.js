@@ -6,6 +6,7 @@ import { DbError, findOrder } from "./orders.js";
 import { filterByMode, orderMode, serverMode } from "./mode.js";
 import { normalizePhone } from "./phone.js";
 import { getPrice } from "./price.js";
+import { dbCode } from "./log.js";
 
 const OFFER_CODE = "SETUP200"; // also shown in checkout.html
 const AMOUNT_OFF_PAISE = 20000;
@@ -94,6 +95,18 @@ export async function startOffer(offerId) {
     .maybeSingle();
   if (error) throw new DbError("start offer", error);
   return data;
+}
+
+// Ends an offer whose message was not delivered. One that has started was delivered, so it stays. Never throws.
+export async function cancelOffer(offerId) {
+  const now = new Date().toISOString();
+  const { error } = await getSupabase()
+    .from("offers")
+    .update({ started_at: now, expires_at: now })
+    .eq("id", offerId)
+    .is("started_at", null);
+  if (error) console.error("offers: could not cancel the offer", { offerId, code: dbCode(error) });
+  return !error;
 }
 
 async function findOffer(column, value) {

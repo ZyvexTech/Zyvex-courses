@@ -2,10 +2,14 @@
 //   node --env-file=.env scripts/whatsapp-setup.mjs check          reads only, changes nothing
 //   node --env-file=.env scripts/whatsapp-setup.mjs register       registers our number and connects the webhooks
 //   node --env-file=.env scripts/whatsapp-setup.mjs test <phone>   sends the course_access template to one phone
+//   node --env-file=.env scripts/whatsapp-setup.mjs queue          lists the reminders and offers that would go out now
+//   node --env-file=.env scripts/whatsapp-setup.mjs queue test     the same for test orders. queue sends and changes nothing
 // Nothing is tried twice: Meta allows only 10 registration tries for a number in 72 hours.
 import readline from "node:readline/promises";
 import { callGraph, isOptedOut } from "../api/_lib/whatsapp.js";
 import { normalizePhone } from "../api/_lib/phone.js";
+import { getSupabase } from "../api/_lib/supabase.js";
+import { dbCode } from "../api/_lib/log.js";
 
 const OUR_NUMBER = "+919778745726";
 const SUPPORT_NUMBER = "+917306338097"; // never touch it
@@ -173,6 +177,23 @@ async function test(rawPhone) {
   console.log("WhatsApp accepted the message. Check the phone.");
 }
 
+// Asks only the database. The cron also asks Razorpay, and checks everything again right before it sends.
+async function queue(mode) {
+  env("SUPABASE_URL");
+  env("SUPABASE_SERVICE_ROLE_KEY");
+  const now = new Date();
+  const { data, error } = await getSupabase().rpc("whatsapp_queue", { p_mode: mode, p_now: now.toISOString() });
+  if (error) throw new Stop(`Could not read the queue (${dbCode(error)}). Run migration 010 first, and check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.`);
+  const time = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+  console.log(`Reminders and offers for ${mode} orders, ${time} IST. Nothing is sent.\n`);
+  const rows = data.slice(0, data[0]?.room);
+  for (const { template, razorpay_order_id: orderId, order_id: rowId, phone } of rows) {
+    console.log(`${template.padEnd(18)} ${orderId ?? `row ${rowId}`}  phone ends in ${phone.slice(-2)}`);
+  }
+  console.log(rows.length ? `\n${rows.length} would go out now.` : "None would go out now.");
+  console.log('This is the list for WHATSAPP_ENABLED "true". With "test", only the test number gets a message.');
+}
+
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command === "check" && !args.length) {
@@ -182,7 +203,9 @@ try {
   else if (command === "test" && args.length) {
     env("WHATSAPP_TOKEN");
     await test(args.join(""));
-  } else throw new Stop("Use one of: check, register, test <phone>");
+  } else if (command === "queue" && (!args.length || (args.length === 1 && args[0] === "test"))) {
+    await queue(args[0] ?? "live");
+  } else throw new Stop("Use one of: check, register, test <phone>, queue, queue test");
 } catch (err) {
   console.error(hideSecrets(err instanceof Stop ? err.message : `Unexpected error: ${err?.message}`));
   process.exitCode = 1;
