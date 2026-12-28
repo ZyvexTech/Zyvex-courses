@@ -15,7 +15,8 @@ function indiaTime() {
   return `${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
 }
 
-async function emailTeam(alert, log) {
+// Email only. Never throws. True when Gmail accepted it. Everyone else should use sendTeamAlert or alertOnce.
+export async function emailTeam(alert, log) {
   try {
     await sendEmail({
       from: process.env.MAIL_FROM || TEAM_EMAIL, // MAIL_FROM itself may be what is missing
