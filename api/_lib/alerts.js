@@ -71,12 +71,20 @@ export async function sendTeamAlert(alert) {
 }
 
 // Fallback while the team_alerts table does not exist (migration 006) or cannot be reached.
-const sentHere = new Set();
+const sentHere = new Map(); // key: when it was sent
 
-async function claim(key) {
-  if (sentHere.has(key)) return false;
-  sentHere.add(key);
+async function claim(key, againAfterMs) {
+  if (Date.now() - sentHere.get(key) < againAfterMs) return false;
+  sentHere.set(key, Date.now());
   try {
+    if (againAfterMs !== Infinity) {
+      await getSupabase()
+        .from("team_alerts")
+        .delete()
+        .eq("alert_key", key)
+        .lt("created_at", new Date(Date.now() - againAfterMs).toISOString())
+        .abortSignal(AbortSignal.timeout(CLAIM_TIMEOUT_MS));
+    }
     const { error } = await getSupabase()
       .from("team_alerts")
       .insert({ alert_key: key })
@@ -98,8 +106,9 @@ async function release(key) {
 
 // Sends an alert once per key. Never throws. Returns false only when no channel worked,
 // and then the next event for the same problem tries again.
-export async function alertOnce(key, alert) {
-  if (!(await claim(key))) return true;
+// againAfterMs: the same key may be sent again after this time.
+export async function alertOnce(key, alert, { againAfterMs = Infinity } = {}) {
+  if (!(await claim(key, againAfterMs))) return true;
   const sent = await sendTeamAlert(alert);
   if (!sent) await release(key);
   return sent;

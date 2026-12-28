@@ -1,5 +1,6 @@
 // What happens when Razorpay reports a payment or a refund.
 // Used by the webhook, and by the cron for payments the webhook missed.
+import { waitUntil } from "@vercel/functions";
 import { getSupabase } from "./supabase.js";
 import { grantAccess, removeFolderAccess, sendAccessAlert } from "./access.js";
 import { alertOnce } from "./alerts.js";
@@ -7,6 +8,7 @@ import { sendPurchase } from "./meta-capi.js";
 import { useOffer } from "./offers.js";
 import { modeMatches, orderMode, serverMode } from "./mode.js";
 import { DbError, findOrder, otherPaidOrder, updateRow } from "./orders.js";
+import { sendCourseLink } from "./whatsapp-orders.js";
 import { safeText } from "./log.js";
 
 function rupees(paise) {
@@ -52,6 +54,12 @@ export async function reportPurchase(payment, log, justPaid) {
   }
 }
 
+// The WhatsApp course link, once the folder is shared and the access email was tried. Nothing waits for it:
+// Vercel lets it finish after the response. emailed undefined: another run is sending the email, and does this too.
+export function sendCourseLinkLater(row, { granted, emailed }) {
+  if (granted && emailed !== undefined) waitUntil(sendCourseLink(row.id));
+}
+
 // Gives access and records it. Returns grantAccess's result, or null when it broke unexpectedly.
 async function giveAccess(row, log) {
   let result;
@@ -61,6 +69,7 @@ async function giveAccess(row, log) {
     console.error("payments: grantAccess failed", { ...log, rowId: row.id, error: safeText(err?.message) });
     return null;
   }
+  sendCourseLinkLater(row, result);
   if (result.granted) {
     const { error } = await getSupabase()
       .from("orders")

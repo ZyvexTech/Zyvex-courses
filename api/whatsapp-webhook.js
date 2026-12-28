@@ -5,8 +5,8 @@ import crypto from "node:crypto";
 import { getSupabase } from "./_lib/supabase.js";
 import { emailTeam } from "./_lib/alerts.js";
 import { DbError } from "./_lib/orders.js";
-import { startOffer } from "./_lib/offers.js";
-import { isOptedOut, sendAnswer } from "./_lib/whatsapp.js";
+import { cancelOffer, startOffer } from "./_lib/offers.js";
+import { isOptedOut, reportMetaError, sendAnswer } from "./_lib/whatsapp.js";
 import { safeText } from "./_lib/log.js";
 
 const REQUIRED_ENV = ["WHATSAPP_APP_SECRET", "WHATSAPP_BUSINESS_ACCOUNT_ID", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"];
@@ -64,12 +64,27 @@ async function saveOptOut(phone, how, time) {
   if (error && error.code !== "23505") throw new DbError("save opt out", error); // 23505: already saved
 }
 
-async function handleStatus(event) {
-  const replaces = REPLACES.get(event.status);
-  if (!replaces || !event.id) return;
+// Only Meta's code and title. Its longer texts can hold details about the person.
+async function handleError(error, rowId) {
+  const title = safeText(error?.title ?? "no title").replace(/\+?\d[\d\s-]{6,}\d/g, "[number]");
+  console.error("whatsapp-webhook: Meta reported an error", { rowId, code: error?.code ?? "unknown", title });
+  await reportMetaError(error?.code);
+}
 
+function handleAccountError(error) {
+  return handleError(error, "none");
+}
+
+async function handleStatus(event) {
   // Our row ID comes back with the event. It works even before the WhatsApp message ID is saved.
   const rowId = event.biz_opaque_callback_data;
+  // Before anything else: also for messages that are not in our database.
+  if (event.status === "failed") {
+    await handleError(event.errors?.[0], ROW_ID_RE.test(rowId) ? rowId : "not a message of this site");
+  }
+
+  const replaces = REPLACES.get(event.status);
+  if (!replaces || !event.id) return;
   const find = getSupabase().from("whatsapp_messages").select("id, offer_id");
   const { data: row, error } = await (
     ROW_ID_RE.test(rowId) ? find.eq("id", rowId) : find.eq("wa_message_id", event.id)
@@ -93,6 +108,7 @@ async function handleStatus(event) {
 
   // Not only when the status changed: a repeated event finishes the job if this failed the first time.
   if (row.offer_id && (event.status === "delivered" || event.status === "read")) await startOffer(row.offer_id);
+  if (row.offer_id && event.status === "failed" && !(await cancelOffer(row.offer_id))) throw new Error("offer not cancelled");
 }
 
 async function handlePreference(event) {
@@ -236,6 +252,7 @@ export async function POST(request) {
   for (const value of values) {
     for (const [handle, events] of [
       [handleStatus, value.statuses],
+      [handleAccountError, value.errors],
       [handlePreference, value.user_preferences],
       [handleMessage, value.messages],
     ]) {
