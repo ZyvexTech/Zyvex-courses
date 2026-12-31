@@ -1,4 +1,5 @@
 // Wording approved by: pending founder review
+import { hasLink } from "./names.js";
 
 function esc(value) {
   return String(value ?? "")
@@ -65,6 +66,35 @@ export function invoiceEmail({ name, number, supportWhatsapp }) {
     `<p>Hi ${esc(name)},</p>` +
     `<p>Thanks for your purchase. Your invoice ${esc(number)} is attached as a PDF.</p>` +
     `<p>Need help? Reply to this email or WhatsApp us at ${esc(supportWhatsapp)}.</p>` +
+    `<p>Zyvex Tech</p>`
+  );
+  return { subject, text, html };
+}
+
+// For someone who tapped Pay but did not finish. Only the link in the HTML version carries the tags.
+// Nobody has confirmed this email address, so a name with a link, email address or phone number is left out.
+export function paymentReminderEmail({ name, pricePaise, supportWhatsapp }) {
+  const subject = "Your payment didn't finish";
+  const url = "https://build.zyvextech.co/checkout";
+  const taggedUrl = `${url}?utm_source=email&utm_medium=reminder&utm_campaign=payment_reminder`;
+  const price = `\u20b9${pricePaise / 100}`;
+  const cleanName = oneLine(name);
+  const greeting = hasLink(cleanName) ? "Hi," : `Hi ${cleanName},`;
+  const text =
+    `${greeting}\n\n` +
+    `You started an order for AI Video Editing With Claude, but the payment didn't finish, so we couldn't give you access.\n\n` +
+    `You can complete it here:\n${url}\n\n` +
+    `It's ${price}, paid once. You get the course folder by email right after payment.\n\n` +
+    `If money was taken from your account, don't pay again. Reply to this email and we'll check it.\n\n` +
+    `Need help? WhatsApp us at ${supportWhatsapp}.\n\n` +
+    `Zyvex Tech`;
+  const html = page(
+    `<p>${esc(greeting)}</p>` +
+    `<p>You started an order for AI Video Editing With Claude, but the payment didn't finish, so we couldn't give you access.</p>` +
+    `<p>You can complete it here:<br><a href="${esc(taggedUrl)}">${url}</a></p>` +
+    `<p>It's ${price}, paid once. You get the course folder by email right after payment.</p>` +
+    `<p>If money was taken from your account, don't pay again. Reply to this email and we'll check it.</p>` +
+    `<p>Need help? WhatsApp us at ${esc(supportWhatsapp)}.</p>` +
     `<p>Zyvex Tech</p>`
   );
   return { subject, text, html };

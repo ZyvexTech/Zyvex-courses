@@ -5,14 +5,13 @@ import crypto from "node:crypto";
 import { getSupabase } from "./_lib/supabase.js";
 import { serverMode } from "./_lib/mode.js";
 import { normalizePhone } from "./_lib/phone.js";
+import { hasLink } from "./_lib/names.js";
 import { dbCode } from "./_lib/log.js";
 
 const REQUIRED_ENV = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "RAZORPAY_KEY_ID"];
 const MAX_BODY = 2000;
 const MAX_CONSENT_AGE_MS = 24 * 60 * 60 * 1000;
 const ID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-// The name goes into a WhatsApp message, so it must not carry someone's link or phone number.
-const LINK_RE = /[/@<>]|\d{5}|www\.|\.(?:com|in|co|net|org|io|me|ly|link|xyz|shop|site|top|info)\b/i;
 
 function reply(status, error) {
   return new Response(error ? JSON.stringify({ error }) : null, {
@@ -65,7 +64,7 @@ export async function POST(request) {
 
   let call;
   const name = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
-  if (body.remove === true || LINK_RE.test(name)) {
+  if (body.remove === true || hasLink(name)) {
     call = ["checkout_lead_delete", shared];
   } else {
     const phone = normalizePhone(body.phone);
