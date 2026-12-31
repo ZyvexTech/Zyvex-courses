@@ -1,5 +1,5 @@
-// Meta Conversions API: reports a paid order to Meta from the server.
-// The browser Pixel (track.js) sends the same Purchase with the same event ID, so Meta counts it once.
+// Meta Conversions API: reports a started checkout and a paid order to Meta from the server.
+// The browser Pixel (track.js) sends the same events with the same event IDs, so Meta counts each once.
 // Never send or log the buyer's plain email, phone or name, and never log the token.
 import crypto from "node:crypto";
 import { chooseFbc } from "./fbc.js";
@@ -36,12 +36,12 @@ function withoutEmpty(fields) {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
 }
 
-function buildEvent(order, payment) {
+function buildEvent({ name, id, time }, order) {
   const words = nameWords(order.name);
   return {
-    event_name: "Purchase",
-    event_id: `purchase_${order.razorpay_order_id}`, // must match track.js
-    event_time: payment.created_at, // Unix seconds
+    event_name: name,
+    event_id: id,
+    event_time: time, // Unix seconds
     action_source: "website",
     event_source_url: EVENT_SOURCE_URL,
     user_data: withoutEmpty({
@@ -62,7 +62,8 @@ function buildEvent(order, payment) {
       content_name: "AI Video Editing With Claude",
       content_ids: ["ai-video-editing-claude"],
       content_type: "product",
-      order_id: order.razorpay_order_id || undefined, // undefined is left out of the JSON
+      // Only for a sale, and undefined is left out of the JSON.
+      order_id: name === "Purchase" ? order.razorpay_order_id || undefined : undefined,
     },
   };
 }
@@ -72,13 +73,24 @@ function safeMessage(message, token) {
   return String(message ?? "unknown error").replaceAll(token, "[token]").replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
+// The event IDs must match track.js.
 // order: the orders row. payment: the Razorpay payment entity from the webhook.
 // Never throws. Returns { sent: true } only when Meta accepted the event.
-export async function sendPurchase(order, payment) {
+export function sendPurchase(order, payment) {
+  return sendEvent({ name: "Purchase", id: `purchase_${order.razorpay_order_id}`, time: payment.created_at }, order);
+}
+
+// The buyer tapped Pay and the Razorpay order exists. Never throws, and is not tried again: the browser sends it too.
+export function sendInitiateCheckout(order) {
+  const time = Math.floor(Date.now() / 1000);
+  return sendEvent({ name: "InitiateCheckout", id: `ic_${order.razorpay_order_id}`, time }, order);
+}
+
+async function sendEvent(event, order) {
   const log = { rowId: order.id, orderId: order.razorpay_order_id };
 
   if (!modeMatches(order)) {
-    console.error("Meta Purchase skipped: the order's mode does not match the Razorpay key", log);
+    console.error(`Meta ${event.name} skipped: the order's mode does not match the Razorpay key`, log);
     return { sent: false };
   }
 
@@ -86,20 +98,20 @@ export async function sendPurchase(order, payment) {
   const testPayment = (process.env.RAZORPAY_KEY_ID ?? "").startsWith("rzp_test_");
   const testEventCode = testPayment ? process.env.META_TEST_EVENT_CODE : undefined;
   if (testPayment && !testEventCode) {
-    console.log("Meta Purchase skipped: Razorpay test mode", log);
+    console.log(`Meta ${event.name} skipped: Razorpay test mode`, log);
     return { sent: false };
   }
 
   const token = process.env.META_CAPI_ACCESS_TOKEN;
   if (!token) {
-    console.error("Meta Purchase skipped: META_CAPI_ACCESS_TOKEN is not set", log);
+    console.error(`Meta ${event.name} skipped: META_CAPI_ACCESS_TOKEN is not set`, log);
     return { sent: false };
   }
 
   try {
     // Form fields, as in Meta's own example. The token goes in the body, never in the URL.
     const form = new URLSearchParams({
-      data: JSON.stringify([buildEvent(order, payment)]),
+      data: JSON.stringify([buildEvent(event, order)]),
       access_token: token,
     });
     if (testEventCode) form.set("test_event_code", testEventCode);
@@ -114,17 +126,17 @@ export async function sendPurchase(order, payment) {
       return null; // not JSON
     });
     if (!response.ok || !(result?.events_received > 0)) {
-      console.error("meta-capi: Purchase not accepted", {
+      console.error(`meta-capi: ${event.name} not accepted`, {
         ...log,
         status: response.status,
         error: safeMessage(result?.error?.message, token),
       });
       return { sent: false };
     }
-    console.log("meta-capi: Purchase sent", log);
+    console.log(`meta-capi: ${event.name} sent`, log);
     return { sent: true };
   } catch (err) {
-    console.error("meta-capi: Purchase request failed", { ...log, error: safeMessage(err?.message, token) });
+    console.error(`meta-capi: ${event.name} request failed`, { ...log, error: safeMessage(err?.message, token) });
     return { sent: false };
   }
 }

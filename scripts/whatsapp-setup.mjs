@@ -2,8 +2,8 @@
 //   node --env-file=.env scripts/whatsapp-setup.mjs check          reads only, changes nothing
 //   node --env-file=.env scripts/whatsapp-setup.mjs register       registers our number and connects the webhooks
 //   node --env-file=.env scripts/whatsapp-setup.mjs test <phone>   sends the course_access template to one phone
-//   node --env-file=.env scripts/whatsapp-setup.mjs queue          lists the reminders and offers that would go out now
-//   node --env-file=.env scripts/whatsapp-setup.mjs queue test     the same for test orders. queue sends and changes nothing
+//   node --env-file=.env scripts/whatsapp-setup.mjs queue          lists the reminders and offers that would go out now, for orders and leads
+//   node --env-file=.env scripts/whatsapp-setup.mjs queue test     the same in test mode. queue sends and changes nothing
 // Nothing is tried twice: Meta allows only 10 registration tries for a number in 72 hours.
 import readline from "node:readline/promises";
 import { callGraph, isOptedOut } from "../api/_lib/whatsapp.js";
@@ -182,13 +182,20 @@ async function queue(mode) {
   env("SUPABASE_URL");
   env("SUPABASE_SERVICE_ROLE_KEY");
   const now = new Date();
-  const { data, error } = await getSupabase().rpc("whatsapp_queue", { p_mode: mode, p_now: now.toISOString() });
-  if (error) throw new Stop(`Could not read the queue (${dbCode(error)}). Run migration 010 first, and check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.`);
+  const read = (name) => getSupabase().rpc(name, { p_mode: mode, p_now: now.toISOString() });
+  const [orders, leads] = await Promise.all([read("whatsapp_queue"), read("whatsapp_lead_queue")]);
+  const error = orders.error ?? leads.error;
+  if (error) throw new Stop(`Could not read the queue (${dbCode(error)}). Run migrations 010 and 011 first, and check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.`);
   const time = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
-  console.log(`Reminders and offers for ${mode} orders, ${time} IST. Nothing is sent.\n`);
-  const rows = data.slice(0, data[0]?.room);
-  for (const { template, razorpay_order_id: orderId, order_id: rowId, phone } of rows) {
-    console.log(`${template.padEnd(18)} ${orderId ?? `row ${rowId}`}  phone ends in ${phone.slice(-2)}`);
+  console.log(`Reminders and offers for ${mode} orders and leads, ${time} IST. Nothing is sent.\n`);
+  const all = [
+    ...orders.data.map((row) => ({ ...row, what: row.razorpay_order_id ?? `row ${row.order_id}` })),
+    // Only the start of the ID: whoever knows all of it can change the lead.
+    ...leads.data.map((row) => ({ ...row, template: "checkout_reminder", what: `lead ${row.lead_id.slice(0, 8)}` })),
+  ];
+  const rows = all.slice(0, all[0]?.room);
+  for (const { template, what, phone } of rows) {
+    console.log(`${template.padEnd(18)} ${what}  phone ends in ${phone.slice(-2)}`);
   }
   console.log(rows.length ? `\n${rows.length} would go out now.` : "None would go out now.");
   console.log('This is the list for WHATSAPP_ENABLED "true". With "test", only the test number gets a message.');

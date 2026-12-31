@@ -1,4 +1,5 @@
-// The three WhatsApp messages about real orders: course link, reminder and offer.
+// The three WhatsApp messages: course link, reminder and offer.
+// The reminder also goes to leads: people who ticked the WhatsApp box at the checkout but never tapped Pay.
 // WhatsApp is extra: nothing here throws, and no payment, access or email waits for it.
 // Never log a phone number, a name, an offer link or its token.
 import { getSupabase } from "./supabase.js";
@@ -27,7 +28,7 @@ export async function sendCourseLink(orderId) {
   }
 }
 
-// Saves the message, unless the database says that it may not go out now. All the rules are in migration 010.
+// Saves the message, unless the database says that it may not go out now. All the rules are in migrations 010 and 011.
 async function reserve({ order, template, mode, offerId }) {
   const { data, error } = await getSupabase().rpc("whatsapp_reserve", {
     p_order_id: order.id,
@@ -40,6 +41,18 @@ async function reserve({ order, template, mode, offerId }) {
   return data ? { rowId: data } : { reason: "not_allowed" };
 }
 
+// The same for a lead. The phone is checked again: it may have been corrected a moment ago.
+async function reserveLead({ order: lead, phone, mode }) {
+  const { data, error } = await getSupabase().rpc("whatsapp_lead_reserve", {
+    p_lead_id: lead.id,
+    p_phone: phone,
+    p_mode: mode,
+    p_now: new Date().toISOString(),
+  });
+  if (error) throw new DbError("reserve message for a lead", error);
+  return data ? { rowId: data } : { reason: "not_allowed" };
+}
+
 // "unpaid", "paid" (or about to be: the webhook takes care of it) or "unknown" when Razorpay did not answer.
 async function askRazorpay(razorpayOrderId) {
   if (!razorpayOrderId) return "unpaid"; // never reached Razorpay
@@ -48,10 +61,10 @@ async function askRazorpay(razorpayOrderId) {
   return payments.some((p) => ["authorized", "captured", "refunded"].includes(p.status)) ? "paid" : "unpaid";
 }
 
-async function sendReminder(order, template) {
+async function sendReminder(order, template, reserveWith = reserve) {
   const components = fillTemplate(template, { name: order.name });
   if (!components) return { sent: false, reason: "bad_template" };
-  return sendTemplate({ order, template: REMINDER, components, reserve });
+  return sendTemplate({ order, template: REMINDER, components, reserve: reserveWith });
 }
 
 async function sendOffer(order, template) {
@@ -66,9 +79,37 @@ async function sendOffer(order, template) {
   return result;
 }
 
+// Reminders for leads. Throws when the database fails.
+async function sendLeadReminders({ mode, phone, stopAt, sent }) {
+  const { data: leads, error } = await getSupabase().rpc("whatsapp_lead_queue", {
+    p_mode: mode,
+    p_now: new Date().toISOString(),
+    p_phone: phone ?? null,
+  });
+  if (error) throw new DbError("read the leads, is migration 011 run?", error);
+  const template = leads.length ? await readTemplate(REMINDER) : null;
+  if (!template) return;
+  for (const lead of leads) {
+    if (Date.now() > stopAt) return;
+    const result = await sendReminder({ id: lead.lead_id, name: lead.name, phone: lead.phone, mode }, template, reserveLead);
+    if (result.sent) sent.leads += 1;
+    else if (result.reason !== "not_allowed") return;
+  }
+}
+
+// Used by the cron. Deletes leads after 30 days, also while WhatsApp is switched off. Never throws.
+export async function deleteOldLeads() {
+  try {
+    const { error } = await getSupabase().rpc("checkout_leads_cleanup", { p_now: new Date().toISOString() });
+    if (error) throw new DbError("delete old leads, is migration 011 run?", error);
+  } catch (err) {
+    console.error("whatsapp: could not delete old leads", { error: safeText(err?.message) });
+  }
+}
+
 // Used by the cron. Starts nothing new after stopAt. Never throws. Returns how many of each were sent.
 export async function sendCheckoutMessages(stopAt) {
-  const sent = { [REMINDER]: 0, [OFFER]: 0 };
+  const sent = { [REMINDER]: 0, [OFFER]: 0, leads: 0 };
   try {
     const { phone, reason } = whoGetsMessages();
     const mode = messageMode();
@@ -101,6 +142,8 @@ export async function sendCheckoutMessages(stopAt) {
         else if (result.reason !== "not_allowed") return sent;
       }
     }
+    // Last: orders come first when the daily limit is close.
+    await sendLeadReminders({ mode, phone, stopAt, sent });
   } catch (err) {
     console.error("whatsapp: checkout messages stopped", { error: safeText(err?.message) });
   }
