@@ -1,5 +1,5 @@
 // The three WhatsApp messages: course link, reminder and offer.
-// The reminder also goes to leads: people who ticked the WhatsApp box at the checkout but never tapped Pay.
+// The reminder also goes to leads: people who entered their name and WhatsApp number at the checkout but never tapped Pay.
 // WhatsApp is extra: nothing here throws, and no payment, access or email waits for it.
 // Never log a phone number, a name, an offer link or its token.
 import { getSupabase } from "./supabase.js";

@@ -38,7 +38,6 @@
     email: document.getElementById("f-email"),
     confirmEmail: document.getElementById("f-confirm")
   };
-  var consent = document.getElementById("f-consent");
   var trap = document.getElementById("f-x7q"); // hidden spam trap: the odd name keeps browser autofill away
   var payLabel = btnLabel.textContent;
   var normalPayLabel = payLabel;
@@ -265,7 +264,8 @@
     else if (email !== str(fields.confirmEmail.value).toLowerCase()) errors.confirmEmail = MSG.confirmEmail;
 
     if (Object.keys(errors).length) return { errors: errors };
-    return { value: { name: name, email: email, phone: phone, whatsappConsent: consent.checked } };
+    // The notice under the number is always shown, so a number entered here counts as a yes.
+    return { value: { name: name, email: email, phone: phone, whatsappConsent: true } };
   }
 
   function showErrors(errors) {
@@ -278,13 +278,15 @@
   }
 
   // ---------- WhatsApp reminder for someone who never taps Pay ----------
-  // The server has the name and number only while the box is ticked and both are valid.
+  // The server has the name and number only while both are valid.
   // Nothing here waits, shows a message or can stop the payment.
   var LEAD_KEY = "zx_lead";
   var LEAD_RETRY_MS = [3000, 15000];
-  var lead = readLead(); // { id, change, tickedAt, saved: the name and phone the server has, closed: an order exists }
-
-  var leadHere = false; // the form had a lead, or the box was used, since this page was loaded
+  var LEAD_TYPING_MS = 1500; // saved this long after typing stops
+  var lead = readLead(); // { id, change, saved: the name and phone the server has, closed: an order exists }
+  var leadHere = false; // the form had a lead since this page was loaded
+  var leadTimer = 0;
+  var entered = { phone: null, at: 0 }; // the valid number in the field, and since when
 
   function readLead() {
     try { return JSON.parse(sessionStorage.getItem(LEAD_KEY)) || {}; } catch (e) { return {}; }
@@ -311,23 +313,36 @@
     }).then(function (res) { if (res.status >= 500) again(); }, again);
   }
 
+  function notePhone() {
+    var phone = normalizePhone(fields.phone.value);
+    if (phone !== entered.phone) entered = { phone: phone, at: Date.now() };
+    return phone;
+  }
+
+  // The name and number in the form as one text, or "" while they cannot be saved.
+  function wantedLead() {
+    var name = str(fields.name.value);
+    var phone = notePhone();
+    return !trap.value && name.length >= 2 && name.length <= 80 && phone ? name + "|" + phone : "";
+  }
+
   function syncLead() {
+    clearTimeout(leadTimer);
     try {
       if (lead.closed) return;
-      var name = str(fields.name.value);
-      var phone = normalizePhone(fields.phone.value);
-      var wanted = consent.checked && !trap.value && name.length >= 2 && name.length <= 80 && phone ? name + "|" + phone : "";
+      var wanted = wantedLead();
+      var phone = entered.phone;
       if (wanted) leadHere = true;
       if (wanted === (lead.saved || "")) return;
-      // After a refresh the form is empty. That is not an untick: the lead stays, unless another number is typed.
+      // After a refresh the form is empty. That is not a cleared number: the lead stays, unless another number is typed.
       if (!leadHere && (!phone || lead.saved.split("|").pop() === phone)) return;
       if (wanted) {
         lead.id = lead.id || randomId();
         lead.change = (lead.change || 0) + 1;
         lead.saved = wanted;
         sendLead({
-          id: lead.id, change: lead.change, name: name, phone: phone, consent: true,
-          consentAge: lead.tickedAt ? Date.now() - lead.tickedAt : 0
+          id: lead.id, change: lead.change, name: str(fields.name.value), phone: phone, consent: true,
+          consentAge: Date.now() - entered.at
         }, 0);
       } else {
         removeLead();
@@ -355,13 +370,18 @@
   }
 
   Object.keys(fields).forEach(function (f) { fields[f].addEventListener("blur", syncLead); });
-  consent.addEventListener("change", function () {
-    lead.tickedAt = consent.checked ? Date.now() : 0;
-    leadHere = true; // an untick always deletes
-    syncLead();
+  [fields.name, fields.phone].forEach(function (input) {
+    input.addEventListener("input", function () {
+      notePhone();
+      clearTimeout(leadTimer);
+      leadTimer = setTimeout(syncLead, LEAD_TYPING_MS);
+    });
   });
-  // Closed in the middle of correcting the number: the old one must not get the message.
-  window.addEventListener("pagehide", function () { if (lead.saved) syncLead(); });
+  // Left while still in a field: a new number is saved, and one that was being corrected must not get the message.
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") syncLead(); });
+  window.addEventListener("pagehide", syncLead);
+  // Some browsers fill the form in again after a refresh. Then clearing the number deletes the lead as usual.
+  window.addEventListener("pageshow", function () { if (lead.saved && wantedLead() === lead.saved) leadHere = true; });
 
   // ---------- success ----------
   function el(tag, text) {
@@ -445,7 +465,7 @@
     try {
       sessionStorage.setItem(SAVED_KEY, JSON.stringify({
         orderId: data.orderId, amount: data.amount, keyId: data.keyId,
-        name: data.name, email: data.email, phone: data.phone, consent: consent.checked,
+        name: data.name, email: data.email, phone: data.phone,
         offerEndsAt: data.offerEndsAt // only with a private offer
       }));
     } catch (e) { /* storage blocked: ignore */ }
@@ -500,7 +520,6 @@
       fields.phone.value = str(saved.phone).replace(/^\+91/, ""); // the field already shows +91
       fields.email.value = str(saved.email);
       fields.confirmEmail.value = str(saved.email);
-      consent.checked = saved.consent === true;
     }
     showFormMessage(DISMISSED);
   }
