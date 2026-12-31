@@ -54,7 +54,7 @@ async function reserveLead({ order: lead, phone, mode }) {
 }
 
 // "unpaid", "paid" (or about to be: the webhook takes care of it) or "unknown" when Razorpay did not answer.
-async function askRazorpay(razorpayOrderId) {
+export async function askRazorpay(razorpayOrderId) {
   if (!razorpayOrderId) return "unpaid"; // never reached Razorpay
   const payments = await fetchOrderPayments(razorpayOrderId);
   if (!payments) return "unknown";

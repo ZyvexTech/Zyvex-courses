@@ -3,13 +3,15 @@
 // Then retries course access and access emails for paid orders that did not get them.
 // Then retries the Meta Purchase for live orders that Meta did not accept the first time.
 // Then sends the WhatsApp reminders and offers, and deletes old checkout leads.
-// Last, makes missing invoices and sends invoice emails that failed.
+// Then makes missing invoices and sends invoice emails that failed.
+// Last, sends the payment reminder emails. They come last so that nothing waits for them.
 // Web-standard handler (named GET export), the same style as api/razorpay-webhook.js.
 import { getSupabase } from "./_lib/supabase.js";
 import { EMAIL_PENDING, grantAccess, isSetupAccessError, isTemporaryAccessError, sendAccessAlert } from "./_lib/access.js";
 import { processPaid, processRefund, reportPurchase, sendCourseLinkLater, sendModeAlert } from "./_lib/payments.js";
 import { deleteOldLeads, sendCheckoutMessages } from "./_lib/whatsapp-orders.js";
 import { retryInvoices } from "./_lib/invoices.js";
+import { sendPaymentEmails } from "./_lib/payment-email.js";
 import { fetchOrderPayments } from "./_lib/razorpay.js";
 import { filterByMode, hasModeColumn, serverMode } from "./_lib/mode.js";
 import { isAuthorized } from "./_lib/cron-auth.js";
@@ -36,6 +38,7 @@ const RETRY_BUDGET_MS = 60 * 1000;
 const META_BUDGET_MS = 20 * 1000;
 const WHATSAPP_BUDGET_MS = 40 * 1000;
 const INVOICE_BUDGET_MS = 20 * 1000;
+const PAYMENT_EMAIL_BUDGET_MS = 20 * 1000;
 
 function reply(status, body, headers) {
   return Response.json(body, { status, headers });
@@ -307,6 +310,7 @@ export async function GET(request) {
   }
   await deleteOldLeads();
   await retryInvoices(mode, Date.now() + INVOICE_BUDGET_MS);
+  await sendPaymentEmails(mode, Date.now() + PAYMENT_EMAIL_BUDGET_MS);
   return reply(200, { checked, dropped, reminded, offered, remindedLeads, recovered });
 }
 
