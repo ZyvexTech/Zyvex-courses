@@ -277,6 +277,92 @@
     if (first) fields[first].focus();
   }
 
+  // ---------- WhatsApp reminder for someone who never taps Pay ----------
+  // The server has the name and number only while the box is ticked and both are valid.
+  // Nothing here waits, shows a message or can stop the payment.
+  var LEAD_KEY = "zx_lead";
+  var LEAD_RETRY_MS = [3000, 15000];
+  var lead = readLead(); // { id, change, tickedAt, saved: the name and phone the server has, closed: an order exists }
+
+  var leadHere = false; // the form had a lead, or the box was used, since this page was loaded
+
+  function readLead() {
+    try { return JSON.parse(sessionStorage.getItem(LEAD_KEY)) || {}; } catch (e) { return {}; }
+  }
+
+  function randomId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    var hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), function (b) { return (b + 256).toString(16).slice(1); }).join("");
+    return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+  }
+
+  function sendLead(body, tries) {
+    var again = function () {
+      if (tries < LEAD_RETRY_MS.length) {
+        setTimeout(function () { sendLead(body, tries + 1); }, LEAD_RETRY_MS[tries]);
+      }
+    };
+    fetch("/api/checkout-lead", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: true, // still sent when the page is closed
+      priority: "low"
+    }).then(function (res) { if (res.status >= 500) again(); }, again);
+  }
+
+  function syncLead() {
+    try {
+      if (lead.closed) return;
+      var name = str(fields.name.value);
+      var phone = normalizePhone(fields.phone.value);
+      var wanted = consent.checked && !trap.value && name.length >= 2 && name.length <= 80 && phone ? name + "|" + phone : "";
+      if (wanted) leadHere = true;
+      if (wanted === (lead.saved || "")) return;
+      // After a refresh the form is empty. That is not an untick: the lead stays, unless another number is typed.
+      if (!leadHere && (!phone || lead.saved.split("|").pop() === phone)) return;
+      if (wanted) {
+        lead.id = lead.id || randomId();
+        lead.change = (lead.change || 0) + 1;
+        lead.saved = wanted;
+        sendLead({
+          id: lead.id, change: lead.change, name: name, phone: phone, consent: true,
+          consentAge: lead.tickedAt ? Date.now() - lead.tickedAt : 0
+        }, 0);
+      } else {
+        removeLead();
+      }
+      storeLead();
+    } catch (e) { /* the checkout works without it */ }
+  }
+
+  function removeLead() {
+    if (lead.saved) sendLead({ id: lead.id, remove: true }, 0);
+    lead.id = lead.saved = ""; // a deleted lead never comes back: the next one gets a new ID
+  }
+
+  function storeLead() {
+    try { sessionStorage.setItem(LEAD_KEY, JSON.stringify(lead)); } catch (e) { /* storage blocked: works until a refresh */ }
+  }
+
+  // An order now exists, and it has its own reminder.
+  function closeLead() {
+    try {
+      removeLead();
+      lead.closed = true;
+      storeLead();
+    } catch (e) { /* the server skips a phone that has an order */ }
+  }
+
+  Object.keys(fields).forEach(function (f) { fields[f].addEventListener("blur", syncLead); });
+  consent.addEventListener("change", function () {
+    lead.tickedAt = consent.checked ? Date.now() : 0;
+    leadHere = true; // an untick always deletes
+    syncLead();
+  });
+  // Closed in the middle of correcting the number: the old one must not get the message.
+  window.addEventListener("pagehide", function () { if (lead.saved) syncLead(); });
+
   // ---------- success ----------
   function el(tag, text) {
     var node = document.createElement(tag);
@@ -548,6 +634,7 @@
       }
       data = result.data;
       lastOrder = { key: key, data: data };
+      closeLead();
     }
 
     try {

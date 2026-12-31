@@ -4,6 +4,7 @@ import { waitUntil } from "@vercel/functions";
 import { getSupabase } from "./supabase.js";
 import { grantAccess, removeFolderAccess, sendAccessAlert } from "./access.js";
 import { alertOnce } from "./alerts.js";
+import { sendInvoiceLater } from "./invoices.js";
 import { sendPurchase } from "./meta-capi.js";
 import { useOffer } from "./offers.js";
 import { modeMatches, orderMode, serverMode } from "./mode.js";
@@ -33,20 +34,51 @@ export async function sendModeAlert(order, paymentId = order.razorpay_payment_id
   if (sent) await updateRow(order.id, { access_alert_sent_at: new Date().toISOString() }, "access_alert_sent_at");
 }
 
+// Longer than a function can run, so a claim this old means that the server stopped before it finished.
+const META_CLAIM_MS = 10 * 60 * 1000;
+
+// Only one caller gets the order back, even when webhooks and the cron run at the same moment. The others get null.
+// Throws DbError when the database fails: then nothing is sent, and the cron tries again.
+async function claimPurchase(row) {
+  const now = Date.now();
+  const { data, error } = await getSupabase()
+    .from("orders")
+    .update({ meta_purchase_claimed_at: new Date(now).toISOString() })
+    .eq("id", row.id)
+    .eq("status", "paid")
+    .is("meta_purchase_sent_at", null)
+    .or(`meta_purchase_claimed_at.is.null,meta_purchase_claimed_at.lt."${new Date(now - META_CLAIM_MS).toISOString()}"`)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new DbError("claim the Meta Purchase", error);
+  return data;
+}
+
 // Reports the sale to Meta once per order. Never throws: a Meta or database problem here
 // must not affect the payment, course access or the webhook's response. Returns true when it was sent now.
 // Also used by the cron, for orders whose first try failed.
 export async function reportPurchase(payment, log, justPaid) {
   try {
     // Read the row again: the other paid event may have sent the Purchase in the meantime.
-    const row = await findOrder(payment.order_id);
+    let row = await findOrder(payment.order_id);
     if (!row || row.status === "refunded" || row.meta_purchase_sent_at) return false;
     // Column missing (migration 003 not run yet): only the event that marked the order paid sends.
     if (row.meta_purchase_sent_at === undefined && !justPaid) return false;
 
+    // Column missing (migration 012 not run yet): sent without a claim, as before.
+    const claims = row.meta_purchase_claimed_at !== undefined;
+    if (claims) row = await claimPurchase(row);
+    if (!row) return false; // another caller is sending it, or has sent it
+
     const result = await sendPurchase(row, payment);
-    if (!result.sent) return false;
-    await updateRow(row.id, { meta_purchase_sent_at: new Date().toISOString() }, "meta_purchase_sent_at");
+    if (!result.sent) {
+      // If this fails too, the claim runs out by itself.
+      if (claims) await updateRow(row.id, { meta_purchase_claimed_at: null }, "meta_purchase_claimed_at");
+      return false;
+    }
+    const sent = { meta_purchase_sent_at: new Date().toISOString() };
+    // Tried twice: without this record the cron would send it again, and Meta could count it twice.
+    if (!(await updateRow(row.id, sent, "meta_purchase_sent_at"))) await updateRow(row.id, sent, "meta_purchase_sent_at");
     return true;
   } catch (err) {
     console.error("payments: could not finish the Meta Purchase", { ...log, error: safeText(err?.message) });
@@ -173,6 +205,7 @@ export async function processPaid(payment, event) {
     } finally {
       await reportPurchase(payment, log, false);
       await alertSecondPayment(row, payment);
+      if (!row.access_granted_at) sendInvoiceLater(row, payment);
     }
     return "paid";
   }
@@ -256,6 +289,7 @@ export async function processPaid(payment, event) {
     await reportPurchase(payment, log, true);
     if (!result?.granted || result.emailed === false) await sendAccessAlert(paidRow);
     await alertDoubleOrder(paidRow);
+    sendInvoiceLater(paidRow, payment); // last: everything above is more important
   }
   return "paid";
 }

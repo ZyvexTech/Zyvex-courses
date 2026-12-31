@@ -2,12 +2,14 @@
 // an unpaid one is marked 'dropped'.
 // Then retries course access and access emails for paid orders that did not get them.
 // Then retries the Meta Purchase for live orders that Meta did not accept the first time.
-// Last, sends the WhatsApp reminders and offers.
+// Then sends the WhatsApp reminders and offers, and deletes old checkout leads.
+// Last, makes missing invoices and sends invoice emails that failed.
 // Web-standard handler (named GET export), the same style as api/razorpay-webhook.js.
 import { getSupabase } from "./_lib/supabase.js";
 import { EMAIL_PENDING, grantAccess, isSetupAccessError, isTemporaryAccessError, sendAccessAlert } from "./_lib/access.js";
 import { processPaid, processRefund, reportPurchase, sendCourseLinkLater, sendModeAlert } from "./_lib/payments.js";
-import { sendCheckoutMessages } from "./_lib/whatsapp-orders.js";
+import { deleteOldLeads, sendCheckoutMessages } from "./_lib/whatsapp-orders.js";
+import { retryInvoices } from "./_lib/invoices.js";
 import { fetchOrderPayments } from "./_lib/razorpay.js";
 import { filterByMode, hasModeColumn, serverMode } from "./_lib/mode.js";
 import { isAuthorized } from "./_lib/cron-auth.js";
@@ -33,6 +35,7 @@ const CHECK_BUDGET_MS = 25 * 1000;
 const RETRY_BUDGET_MS = 60 * 1000;
 const META_BUDGET_MS = 20 * 1000;
 const WHATSAPP_BUDGET_MS = 40 * 1000;
+const INVOICE_BUDGET_MS = 20 * 1000;
 
 function reply(status, body, headers) {
   return Response.json(body, { status, headers });
@@ -297,9 +300,14 @@ export async function GET(request) {
   await reportOtherMode(getSupabase(), mode);
   await retryMetaPurchases(getSupabase(), mode);
 
-  const { checkout_reminder: reminded, offer_200_off: offered } = await sendCheckoutMessages(Date.now() + WHATSAPP_BUDGET_MS);
-  if (reminded || offered) console.log("cron-dropped: WhatsApp messages sent", { reminded, offered });
-  return reply(200, { checked, dropped, reminded, offered, recovered });
+  const sent = await sendCheckoutMessages(Date.now() + WHATSAPP_BUDGET_MS);
+  const { checkout_reminder: reminded, offer_200_off: offered, leads: remindedLeads } = sent;
+  if (reminded || offered || remindedLeads) {
+    console.log("cron-dropped: WhatsApp messages sent", { reminded, offered, remindedLeads });
+  }
+  await deleteOldLeads();
+  await retryInvoices(mode, Date.now() + INVOICE_BUDGET_MS);
+  return reply(200, { checked, dropped, reminded, offered, remindedLeads, recovered });
 }
 
 export const POST = methodNotAllowed;

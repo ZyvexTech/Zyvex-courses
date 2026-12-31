@@ -1,6 +1,10 @@
 {
   "cleanUrls": true,
   "regions": ["bom1"],
+  "functions": {
+    "api/razorpay-webhook.js": { "includeFiles": "{api/_lib/invoice-fonts/*,img/logo-horizontal-black-text.png}" },
+    "api/cron-dropped.js": { "includeFiles": "{api/_lib/invoice-fonts/*,img/logo-horizontal-black-text.png}" }
+  },
   "crons": [
     { "path": "/api/cron-dropped", "schedule": "*/15 * * * *" },
     { "path": "/api/cron-backup", "schedule": "30 20 * * *" }

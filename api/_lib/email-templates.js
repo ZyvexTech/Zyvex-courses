@@ -53,6 +53,23 @@ export function notGoogleEmail({ name, email, supportWhatsapp }) {
   return { subject, text, html };
 }
 
+// The invoice itself is attached as a PDF.
+export function invoiceEmail({ name, number, supportWhatsapp }) {
+  const subject = "Your invoice from Zyvex Tech";
+  const text =
+    `Hi ${name},\n\n` +
+    `Thanks for your purchase. Your invoice ${number} is attached as a PDF.\n\n` +
+    `Need help? Reply to this email or WhatsApp us at ${supportWhatsapp}.\n\n` +
+    `Zyvex Tech`;
+  const html = page(
+    `<p>Hi ${esc(name)},</p>` +
+    `<p>Thanks for your purchase. Your invoice ${esc(number)} is attached as a PDF.</p>` +
+    `<p>Need help? Reply to this email or WhatsApp us at ${esc(supportWhatsapp)}.</p>` +
+    `<p>Zyvex Tech</p>`
+  );
+  return { subject, text, html };
+}
+
 // Internal: goes to the team, never to the buyer.
 // order: the orders row, when there is one. details: extra [label, value] lines. steps: what to do.
 export function teamAlertEmail({ subject, intro, problem, order, orderId, paymentId, details = [], steps = [] }) {

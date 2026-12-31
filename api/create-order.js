@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import { getSupabase } from "./_lib/supabase.js";
 import { createRazorpayOrder } from "./_lib/razorpay.js";
 import { isMissingColumn, serverMode } from "./_lib/mode.js";
@@ -6,6 +7,7 @@ import { dbCode, safeText } from "./_lib/log.js";
 import { checkOffer } from "./_lib/offers.js";
 import { normalizePhone } from "./_lib/phone.js";
 import { getPrice } from "./_lib/price.js";
+import { sendInitiateCheckout } from "./_lib/meta-capi.js";
 
 const REQUIRED_ENV = [
   "SUPABASE_URL",
@@ -182,6 +184,13 @@ export default async function handler(req, res) {
       .update({ razorpay_order_id: rzpOrder.id })
       .eq("id", rowId);
     if (updateError) throw updateError;
+
+    // Nothing waits for it: Vercel lets it finish after the response. A problem here must never stop the checkout.
+    try {
+      waitUntil(sendInitiateCheckout({ ...row, id: rowId, razorpay_order_id: rzpOrder.id }));
+    } catch (err) {
+      console.error("create-order: could not start the Meta InitiateCheckout", { rowId, error: safeText(err?.message) });
+    }
 
     return res.status(200).json({
       orderId: rzpOrder.id,
