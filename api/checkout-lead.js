@@ -1,4 +1,4 @@
-// Saves the name and WhatsApp number of someone who ticked the WhatsApp box at the checkout but has not tapped Pay,
+// Saves the name and WhatsApp number of someone who entered them at the checkout, under the WhatsApp notice, but has not tapped Pay,
 // so the cron can send one reminder. checkout.js calls it and never waits for the answer.
 // The answer is the same for every phone, saved before or not. Never log the name, the phone, the IP address or the ID.
 import crypto from "node:crypto";
@@ -72,7 +72,7 @@ export async function POST(request) {
     const change = body.change;
     if (body.consent !== true || !phone || name.length < 2 || name.length > 80) return reply(400, "Invalid request.");
     if (!Number.isInteger(change) || change < 1 || change > 1e6) return reply(400, "Invalid request.");
-    // How long ago the box was ticked, not a time: the visitor's clock can be wrong.
+    // How long ago the valid number was entered, not a time: the visitor's clock can be wrong.
     const age = Math.min(Math.max(Number(body.consentAge) || 0, 0), MAX_CONSENT_AGE_MS);
     call = [
       "checkout_lead_save",
